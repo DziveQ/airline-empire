@@ -1,0 +1,648 @@
+/**
+ * Read models for the UI. Pure functions of the world state; money in cents.
+ */
+import type { Company, WorldState, CabinClass, Route } from './types';
+import { AIRPORTS, AIRPORT_LIST } from './data/airports';
+import { COUNTRIES, REGIONS } from './data/countries';
+import { MODELS, AIRCRAFT_MODELS, totalSeats } from './data/aircraft';
+import { TECHS, SKILLS, UPGRADES, FACILITIES, CAPABILITY_LABELS, facilityCost, skillCost, type FacilityId } from './data/progression';
+import { dayOf, formatDate, toDate, MINUTES_PER_WEEK, monthLabel } from './core/time';
+import { cents } from './core/money';
+import { getModifiers, getCapabilities } from './systems/modifiers';
+import { balanceSheet, valuation, loanOffer, trailing, operatingProfitOf } from './systems/finance';
+import { requirements, CATEGORIES, CATEGORY_INFO, annualSalary, TRAINING_COST_PER_HEAD_DAY, EXEC_ROLES } from './systems/workforce';
+import { ACHIEVEMENTS, xpForLevel, maxBases, researchPointsPerDay, researchSlots, skillSlots } from './systems/progression';
+import { aircraftAge, marketValue, newPrice, leaseQuote, deliveryDays, cCheckDue, marketValueFor } from './systems/fleet';
+import { rotationTiming, weeklyBusyMinutes, weeklyCapMinutes, weeklyBlockHours, gateCapacityPerDay, baseDeparturesByDay, slotUtilization } from './systems/schedule';
+import { breakdownProbability } from './systems/flights';
+import { baseOpenCost, routeOpenCost, POSITIONING_LABEL, STARTING_PACKAGES } from './systems/company';
+import { referenceFares, pairBase, dayDemand, SEGMENTS } from './systems/demand';
+import { marketOfferings } from './systems/estimate';
+
+function co(state: WorldState, cid: string): Company {
+  const c = state.companies[cid];
+  if (!c) throw new Error('Company not found');
+  return c;
+}
+
+export function clock(state: WorldState) {
+  const d = toDate(state.tick, state.startYear);
+  return { tick: state.tick, label: formatDate(state.tick, state.startYear), ...d };
+}
+
+function sumDays(c: Company, days: number) {
+  const h = c.history.slice(-days);
+  return {
+    revenue: h.reduce((s, x) => s + x.revenue, 0),
+    expenses: h.reduce((s, x) => s + x.expenses, 0),
+    pax: h.reduce((s, x) => s + x.pax, 0),
+    ask: h.reduce((s, x) => s + x.ask, 0),
+    rpk: h.reduce((s, x) => s + x.rpk, 0),
+    flights: h.reduce((s, x) => s + x.flights, 0),
+    cargoKg: h.reduce((s, x) => s + x.cargoKg, 0),
+    days: h.length,
+  };
+}
+
+export function companyHeader(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  return {
+    id: c.id,
+    name: c.name,
+    code: c.code,
+    color: c.color,
+    cash: c.cash,
+    status: c.status,
+    level: c.level,
+    xp: c.xp,
+    xpNext: xpForLevel(c.level),
+    skillPoints: c.skillPoints,
+    reputation: c.reputation.overall,
+    negativeCashDays: c.negativeCashDays,
+    positioning: c.positioning,
+    positioningLabel: POSITIONING_LABEL[c.positioning],
+    hq: Object.keys(c.bases)[0],
+  };
+}
+
+export function dashboard(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const day = dayOf(state.tick);
+  const last = c.history[c.history.length - 1];
+  const s30 = sumDays(c, 30);
+  const fleet = Object.values(state.aircraft).filter((a) => a.companyId === c.id);
+  const routes = Object.values(state.routes).filter((r) => r.companyId === c.id);
+  const active = state.flightsToday.filter((f) => f.companyId === c.id && f.status === 'airborne').length;
+  const loans = Object.values(state.loans).filter((l) => l.companyId === c.id);
+  const leases = fleet.filter((a) => a.lease).reduce((s, a) => s + (a.lease!.monthlyPayment), 0);
+  const notifications = state.news.filter((n) => n.companyId === c.id && (n.private || n.category === 'warning')).slice(-8).reverse();
+  const history = c.history.slice(-120).map((h) => ({
+    day: h.day,
+    label: formatDate(h.day * 24, state.startYear, false),
+    revenue: h.revenue,
+    expenses: h.expenses,
+    profit: h.revenue - h.expenses,
+    pax: h.pax,
+    fleet: h.fleet,
+    valuation: h.valuation,
+    cash: h.cash,
+  }));
+  const share = state.marketHistory.slice(-52).map((m) => ({ day: m.day, label: formatDate(m.day * 24, state.startYear, false), share: (m.shares[c.id] ?? 0) * 100 }));
+  const research = c.research.active.map((a) => ({ id: a.techId, name: TECHS.find((t) => t.id === a.techId)!.name, progress: a.progress / TECHS.find((t) => t.id === a.techId)!.rp }));
+  const warnings: string[] = [];
+  const req = requirements(state, c);
+  for (const k of CATEGORIES) {
+    const w = c.workforce[k];
+    const pending = w.pipeline.reduce((s2, p) => s2 + p.count, 0);
+    if (w.headcount + pending < req[k]) warnings.push(`Understaffed: ${CATEGORY_INFO[k].label} ${w.headcount}/${req[k]}`);
+  }
+  const idle = fleet.filter((a) => a.rotations.length === 0 && a.status !== 'delivering');
+  if (idle.length) warnings.push(`${idle.length} aircraft without a schedule`);
+  if (c.cash < 0) warnings.push(`Overdrawn for ${c.negativeCashDays} day(s) - bankruptcy risk`);
+  return {
+    header: companyHeader(state, cid),
+    valuation: valuation(state, c),
+    cash: c.cash,
+    yesterday: last ? { revenue: last.revenue, expenses: last.expenses, profit: last.revenue - last.expenses, pax: last.pax, flights: last.flights } : null,
+    today: { revenue: Object.entries(c.ledger).filter(([k]) => ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'].includes(k)).reduce((s2, [, v]) => s2 + (v ?? 0), 0), pax: c.todayStats.pax, flights: c.todayStats.flights },
+    last30: { ...s30, profit: s30.revenue - s30.expenses, loadFactor: s30.ask > 0 ? s30.rpk / s30.ask : 0 },
+    activeFlights: active,
+    scheduledToday: state.flightsToday.filter((f) => f.companyId === c.id).length,
+    aircraftCount: fleet.length,
+    routeCount: routes.length,
+    reputation: c.reputation,
+    awareness: c.awareness,
+    satisfaction: c.satisfaction,
+    research,
+    loanOutstanding: loans.reduce((s2, l) => s2 + l.outstanding, 0),
+    loanMonthly: loans.reduce((s2, l) => s2 + l.monthlyPayment, 0),
+    leaseMonthly: leases,
+    creditRating: c.creditRating,
+    notifications,
+    warnings,
+    history,
+    share,
+    day,
+  };
+}
+
+// ------------------------------------------------------------------ Fleet
+
+export function fleet(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  return Object.values(state.aircraft)
+    .filter((a) => a.companyId === c.id)
+    .map((a) => {
+      const m = MODELS[a.modelId];
+      const busy = weeklyBusyMinutes(state, c, a);
+      const perf = a.perf.reduce((s, p) => ({ revenue: s.revenue + p.revenue, cost: s.cost + p.cost, flights: s.flights + p.flights, pax: s.pax + p.pax }), { revenue: 0, cost: 0, flights: 0, pax: 0 });
+      const routeIds = [...new Set(a.rotations.map((r) => r.routeId))];
+      return {
+        id: a.id,
+        registration: a.registration,
+        name: a.name,
+        modelId: a.modelId,
+        model: m.name,
+        category: m.category,
+        age: aircraftAge(state, a),
+        status: a.status,
+        statusUntil: a.status !== 'active' ? formatDate(a.statusUntilTick, state.startYear) : null,
+        base: a.base,
+        ownership: a.ownership,
+        leaseType: a.lease?.type ?? null,
+        config: a.config,
+        seats: totalSeats(a.config),
+        cargoKg: m.cargoKg,
+        condition: a.condition,
+        utilization: busy / MINUTES_PER_WEEK,
+        weeklyHours: busy / 60,
+        capHours: weeklyCapMinutes(state, c) / 60,
+        routes: routeIds.map((id) => state.routes[id]).filter(Boolean).map((r) => `${r.origin}-${r.destination}`),
+        rotations: a.rotations.length,
+        profit30: perf.revenue - perf.cost,
+        revenue30: perf.revenue,
+        flights30: perf.flights,
+        value: marketValue(state, a),
+        bookValue: a.bookValue,
+        cCheckDue: cCheckDue(state, a),
+        hoursSinceC: a.hoursSinceC,
+      };
+    })
+    .sort((x, y) => x.registration.localeCompare(y.registration));
+}
+
+export function aircraftDetail(state: WorldState, cid: string, id: string) {
+  const c = co(state, cid);
+  const a = state.aircraft[id];
+  if (!a || a.companyId !== c.id) throw new Error('Aircraft not found');
+  const m = MODELS[a.modelId];
+  const rotations = a.rotations.map((r) => {
+    const route = state.routes[r.routeId];
+    const t = rotationTiming(state, c, a, route, r.startMinute);
+    return { id: r.id, routeId: r.routeId, route: `${route.origin}-${route.destination}`, origin: route.origin, destination: route.destination, start: t.outDep, outArr: t.outArr, inDep: t.inDep, inArr: t.inArr, end: t.end };
+  });
+  const loan = a.loanId ? state.loans[a.loanId] : undefined;
+  return {
+    ...fleet(state, cid).find((f) => f.id === id)!,
+    manufacturer: m.manufacturer,
+    rangeKm: m.rangeKm,
+    speedKmh: m.speedKmh,
+    seatUnits: m.seatUnits,
+    freighter: m.freighter,
+    flightHours: a.flightHours,
+    cycles: a.cycles,
+    hoursSinceA: a.hoursSinceA,
+    lastCDay: formatDate(a.lastCDay * 24, state.startYear, false),
+    breakdownRisk: breakdownProbability(state, c, a),
+    lease: a.lease ? { ...a.lease, endDate: formatDate(a.lease.endDay * 24, state.startYear, false) } : null,
+    loan: loan ? { outstanding: loan.outstanding, monthly: loan.monthlyPayment } : null,
+    rotationsDetail: rotations,
+    weeklyBlockHours: weeklyBlockHours(state, c, a),
+    perf: a.perf,
+    purchasePrice: a.purchasePrice,
+  };
+}
+
+// ------------------------------------------------------------------ Routes
+
+function routeRow(state: WorldState, c: Company, r: Route) {
+  const h = r.history.slice(-7);
+  const pax = h.reduce((s, x) => s + x.pax, 0);
+  const seats = h.reduce((s, x) => s + x.seats, 0);
+  const revenue = h.reduce((s, x) => s + x.revenue, 0);
+  const cost = h.reduce((s, x) => s + x.cost, 0);
+  let weekly = 0;
+  const aircraft = new Set<string>();
+  for (const a of Object.values(state.aircraft)) {
+    if (a.companyId !== c.id) continue;
+    for (const rot of a.rotations) {
+      if (rot.routeId === r.id) {
+        weekly++;
+        aircraft.add(a.id);
+      }
+    }
+  }
+  const competitors = Object.values(state.routes).filter((x) => x.companyId !== c.id && ((x.origin === r.origin && x.destination === r.destination) || (x.origin === r.destination && x.destination === r.origin))).length;
+  return {
+    id: r.id,
+    origin: r.origin,
+    destination: r.destination,
+    originCity: AIRPORTS[r.origin].city,
+    destinationCity: AIRPORTS[r.destination].city,
+    distanceKm: r.distanceKm,
+    prices: r.prices,
+    autoPricing: r.autoPricing,
+    weeklyFlights: weekly,
+    aircraft: aircraft.size,
+    pax7: pax,
+    seats7: seats,
+    loadFactor: seats > 0 ? pax / seats : 0,
+    revenue7: revenue,
+    cost7: cost,
+    profit7: revenue - cost,
+    competitors,
+    satisfaction: r.satisfaction,
+    openedDay: r.openedDay,
+  };
+}
+
+export function routes(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  return Object.values(state.routes).filter((r) => r.companyId === c.id).map((r) => routeRow(state, c, r));
+}
+
+export function routeDetail(state: WorldState, cid: string, id: string) {
+  const c = co(state, cid);
+  const r = state.routes[id];
+  if (!r || r.companyId !== c.id) throw new Error('Route not found');
+  const ref = referenceFares(r.distanceKm);
+  const infl = state.economy.inflationIndex;
+  const segOut = dayDemand(state, pairBase(r.origin, r.destination), 'average');
+  const segIn = dayDemand(state, pairBase(r.destination, r.origin), 'average');
+  const { competitors } = marketOfferings(state, r.origin, r.destination);
+  const assigned = Object.values(state.aircraft).filter((a) => a.companyId === c.id && a.rotations.some((x) => x.routeId === r.id)).map((a) => ({ id: a.id, registration: a.registration, model: MODELS[a.modelId].name, rotations: a.rotations.filter((x) => x.routeId === r.id).length }));
+  return {
+    ...routeRow(state, c, r),
+    reference: { F: cents(ref.F * infl * 100), J: cents(ref.J * infl * 100), Y: cents(ref.Y * infl * 100), cargo: cents(ref.cargo * infl * 100) },
+    segments: SEGMENTS.map((s) => ({ id: s.id, label: s.label, cls: s.cls as CabinClass, daily: segOut[s.id] + segIn[s.id] })),
+    cargoDailyKg: pairBase(r.origin, r.destination).cargoKg + pairBase(r.destination, r.origin).cargoKg,
+    competitors: competitors.map((x) => ({ ...x, isYou: x.companyId === c.id })),
+    history: r.history.map((h) => ({ ...h, label: formatDate(h.day * 24, state.startYear, false), loadFactor: h.seats > 0 ? h.pax / h.seats : 0, profit: h.revenue - h.cost })),
+    assigned,
+  };
+}
+
+// ------------------------------------------------------------------ Airports & map
+
+export function airports(state: WorldState, cid: string) {
+  const presence = new Map<string, { own: number; others: number }>();
+  for (const r of Object.values(state.routes)) {
+    for (const code of [r.origin, r.destination]) {
+      const p = presence.get(code) ?? { own: 0, others: 0 };
+      if (r.companyId === cid) p.own++;
+      else p.others++;
+      presence.set(code, p);
+    }
+  }
+  return AIRPORT_LIST.map((a) => {
+    const st = state.airports[a.code];
+    return {
+      code: a.code,
+      name: a.name,
+      city: a.city,
+      country: a.country,
+      countryName: COUNTRIES[a.country].name,
+      region: a.region,
+      lat: a.lat,
+      lon: a.lon,
+      size: a.size,
+      runwayM: a.runwayM,
+      pop: a.pop,
+      tourism: a.tourism * st.tourismBoost,
+      business: a.business,
+      open: st.open,
+      closed: st.closedUntil > state.tick,
+      strike: st.strikeUntil > state.tick,
+      landingFee: a.landingFeePerTonne * st.feeMultiplier,
+      paxFee: a.paxFee * st.feeMultiplier,
+      slotUtilization: slotUtilization(state, a.code),
+      congestion: st.congestion,
+      weatherRisk: a.weatherRisk,
+      gates: a.gates,
+      ownRoutes: presence.get(a.code)?.own ?? 0,
+      competitorRoutes: presence.get(a.code)?.others ?? 0,
+      isBase: !!state.companies[cid]?.bases[a.code],
+    };
+  });
+}
+
+export function airportDetail(state: WorldState, cid: string, code: string) {
+  const c = co(state, cid);
+  const a = AIRPORTS[code];
+  if (!a) throw new Error('Airport not found');
+  const st = state.airports[code];
+  const airlines = new Map<string, { name: string; code: string; color: string; routes: number }>();
+  for (const r of Object.values(state.routes)) {
+    if (r.origin !== code && r.destination !== code) continue;
+    const o = state.companies[r.companyId];
+    const e = airlines.get(o.id) ?? { name: o.name, code: o.code, color: o.color, routes: 0 };
+    e.routes++;
+    airlines.set(o.id, e);
+  }
+  // Top unserved destinations by base demand from this airport.
+  const opportunities = AIRPORT_LIST.filter((x) => x.code !== code && state.airports[x.code].open)
+    .map((x) => {
+      const out = pairBase(code, x.code);
+      const back = pairBase(x.code, code);
+      const daily = Object.values(out.segs).reduce((s, v) => s + v, 0) + Object.values(back.segs).reduce((s, v) => s + v, 0);
+      const competitors = Object.values(state.routes).filter((r) => (r.origin === code && r.destination === x.code) || (r.origin === x.code && r.destination === code)).length;
+      return { code: x.code, city: x.city, country: x.country, distanceKm: out.distanceKm, dailyDemand: daily * state.economy.cycleIndex, competitors };
+    })
+    .filter((x) => x.distanceKm >= 150)
+    .sort((x, y) => y.dailyDemand - x.dailyDemand)
+    .slice(0, 25);
+  return {
+    ...airports(state, cid).find((x) => x.code === code)!,
+    terminalCapacity: a.terminalCapacityPaxDay,
+    slotCapacityWeek: a.slotCapacityWeek,
+    slotsUsedSim: st.slotsUsed,
+    fuelMultiplier: st.fuelMultiplier,
+    airlines: [...airlines.values()].sort((x, y) => y.routes - x.routes),
+    opportunities,
+    baseCost: baseOpenCost(state, code, true),
+    baseCostSmall: baseOpenCost(state, code, false),
+    canOpenBase: Object.keys(c.bases).length < maxBases(c) && !c.bases[code],
+    routeCostFrom: Object.keys(c.bases).map((b) => ({ base: b, cost: b === code ? 0 : routeOpenCost(state, b, code) })),
+  };
+}
+
+export function mapData(state: WorldState, cid: string) {
+  const routesOut = Object.values(state.routes).map((r) => {
+    const c = state.companies[r.companyId];
+    const h = r.history.slice(-7);
+    const profit = h.reduce((s, x) => s + x.revenue - x.cost, 0);
+    const seats = h.reduce((s, x) => s + x.seats, 0);
+    return { id: r.id, companyId: c.id, color: c.color, own: c.id === cid, origin: r.origin, destination: r.destination, profit7: c.id === cid ? profit : null, loadFactor: c.id === cid && seats ? h.reduce((s, x) => s + x.pax, 0) / seats : null };
+  });
+  const flights = state.flightsToday
+    .filter((f) => f.status === 'airborne')
+    .map((f) => {
+      const dur = Math.max(1, f.arrTick - f.depTick);
+      return { id: f.id, own: f.companyId === cid, color: state.companies[f.companyId]?.color ?? '#888', from: f.from, to: f.to, progress: Math.min(1, (state.tick - f.depTick + 0.5) / dur) };
+    });
+  const bases = Object.values(state.companies).filter((c) => c.status === 'active').flatMap((c) => Object.values(c.bases).map((b) => ({ airport: b.airport, companyId: c.id, color: c.color, isHub: b.isHub, own: c.id === cid })));
+  return { routes: routesOut, flights, bases };
+}
+
+// ------------------------------------------------------------------ Hubs
+
+export function hubs(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  return {
+    maxBases: maxBases(c),
+    level: c.level,
+    bases: Object.values(c.bases).map((b) => {
+      const ap = AIRPORTS[b.airport];
+      const deps = baseDeparturesByDay(state, c, b.airport);
+      const based = Object.values(state.aircraft).filter((a) => a.companyId === c.id && a.base === b.airport).length;
+      const manager = c.executives.find((e) => e.role === 'HubManager' && e.base === b.airport);
+      return {
+        airport: b.airport,
+        name: ap.name,
+        city: ap.city,
+        size: ap.size,
+        isHub: b.isHub,
+        openedDay: b.openedDay,
+        facilities: (Object.keys(FACILITIES) as FacilityId[]).map((f) => {
+          const lvl = b.facilities[f];
+          const next = lvl < FACILITIES[f].maxLevel ? facilityCost(f, lvl + 1, ap.size) : null;
+          return { id: f, name: FACILITIES[f].name, description: FACILITIES[f].description, level: lvl, maxLevel: b.isHub ? FACILITIES[f].maxLevel : Math.min(2, FACILITIES[f].maxLevel), nextCost: next ? cents(next.cost * state.economy.inflationIndex) : null, nextDays: next?.days ?? null, upkeepK: lvl > 0 ? facilityCost(f, lvl, ap.size).upkeepK : 0, building: b.construction.find((x) => x.facility === f) ? formatDate(b.construction.find((x) => x.facility === f)!.doneDay * 24, state.startYear, false) : null };
+        }),
+        gateCapacity: gateCapacityPerDay(state, c, b.airport),
+        departuresPeak: Math.max(...deps),
+        departuresWeek: deps.reduce((s, x) => s + x, 0),
+        basedAircraft: based,
+        manager: manager ? { name: manager.name, skill: manager.skill } : null,
+        hubUpgradeCost: b.isHub ? null : baseOpenCost(state, b.airport, true) - baseOpenCost(state, b.airport, false),
+        slotUtilization: slotUtilization(state, b.airport),
+      };
+    }),
+  };
+}
+
+// ------------------------------------------------------------------ Employees
+
+export function employees(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const req = requirements(state, c);
+  return {
+    categories: CATEGORIES.map((k) => {
+      const w = c.workforce[k];
+      return {
+        id: k,
+        label: CATEGORY_INFO[k].label,
+        headcount: w.headcount,
+        required: req[k],
+        pipeline: w.pipeline.reduce((s, p) => s + p.count, 0),
+        skill: w.skill,
+        morale: w.morale,
+        fatigue: w.fatigue,
+        experience: w.experience,
+        salaryLevel: w.salaryLevel,
+        trainingLevel: w.trainingLevel,
+        annualSalary: annualSalary(state, c, k),
+        trainingCostDay: cents(TRAINING_COST_PER_HEAD_DAY[w.trainingLevel] * state.economy.inflationIndex * 100),
+        hireFee: cents(CATEGORY_INFO[k].hireFee * state.economy.inflationIndex * 100),
+        hireDays: CATEGORY_INFO[k].hireDays,
+        promotions: (w.promotions ?? []).reduce((s, p) => s + p.count, 0),
+      };
+    }),
+    executives: c.executives.map((e) => ({ ...e, title: EXEC_ROLES[e.role], contractEnd: formatDate(e.contractEndDay * 24, state.startYear, false) })),
+    candidates: state.staffMarket.map((s) => ({ ...s, title: EXEC_ROLES[s.role] })),
+    ops: c.ops,
+    bases: Object.keys(c.bases),
+  };
+}
+
+// ------------------------------------------------------------------ Finance
+
+export function finance(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const bs = balanceSheet(state, c);
+  const t365 = trailing(c, 365);
+  const t30 = trailing(c, 30);
+  const s30 = sumDays(c, 30);
+  const offer = loanOffer(state, c);
+  const leases = Object.values(state.aircraft)
+    .filter((a) => a.companyId === c.id && a.lease)
+    .map((a) => ({ aircraftId: a.id, registration: a.registration, model: MODELS[a.modelId].name, type: a.lease!.type, monthly: a.lease!.monthlyPayment, deposit: a.lease!.deposit, endDate: formatDate(a.lease!.endDay * 24, state.startYear, false), monthsLeft: Math.max(0, Math.ceil((a.lease!.endDay - dayOf(state.tick)) / 30.4)) }));
+  return {
+    cash: c.cash,
+    valuation: valuation(state, c),
+    balance: bs,
+    creditRating: c.creditRating,
+    loanOffer: offer,
+    loans: Object.values(state.loans).filter((l) => l.companyId === c.id).map((l) => ({ ...l, startDate: formatDate(l.startDay * 24, state.startYear, false), remainingMonths: l.termMonths - l.monthsPaid })),
+    leases,
+    months: c.months.slice(-24).map((m) => ({ ...m, label: monthLabel(m.month, state.startYear) })),
+    currentMonth: { byCategory: c.monthAcc, revenue: Object.entries(c.monthAcc).filter(([k]) => ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'].includes(k)).reduce((s, [, v]) => s + (v ?? 0), 0) },
+    kpis: {
+      revenue30: t30.revenue,
+      operating30: t30.operating,
+      ebitda30: t30.ebitda,
+      operatingMargin: t30.revenue > 0 ? t30.operating / t30.revenue : 0,
+      netAnnual: t365.revenue - t365.expenses,
+      debtToEquity: bs.equity > 0 ? (bs.loans + bs.financeLeases) / bs.equity : null,
+      rask: s30.ask > 0 ? s30.revenue / s30.ask : 0,
+      cask: s30.ask > 0 ? s30.expenses / s30.ask : 0,
+      loadFactor: s30.ask > 0 ? s30.rpk / s30.ask : 0,
+      yield: s30.rpk > 0 ? s30.revenue / s30.rpk : 0,
+      taxLossCarry: c.taxLossCarry,
+    },
+    budgets: { marketingPerDay: c.marketingPerDay, researchPerDay: c.research.budgetPerDay, maintenancePolicy: c.maintenancePolicy },
+    daily: c.history.slice(-90).map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), revenue: h.revenue, expenses: h.expenses, profit: h.revenue - h.expenses, operating: operatingProfitOf(h.byCategory), cash: h.cash })),
+    negativeCashDays: c.negativeCashDays,
+  };
+}
+
+// ------------------------------------------------------------------ Progression
+
+export function progression(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const caps = getCapabilities(c);
+  const mods = getModifiers(state, c);
+  return {
+    level: c.level,
+    xp: c.xp,
+    xpNext: xpForLevel(c.level),
+    skillPoints: c.skillPoints,
+    researchBudget: c.research.budgetPerDay,
+    rpPerDay: researchPointsPerDay(state, c),
+    researchSlots: researchSlots(c),
+    skillSlots: skillSlots(c),
+    techs: TECHS.map((t) => {
+      const active = c.research.active.find((a) => a.techId === t.id);
+      return { ...t, cost: cents(t.costM * 1e8 * state.economy.inflationIndex), status: c.research.completed.includes(t.id) ? 'done' : active ? 'active' : t.requires.every((r) => c.research.completed.includes(r)) ? 'available' : 'locked', progress: active ? active.progress / t.rp : 0 };
+    }),
+    skills: SKILLS.map((s) => {
+      const cur = c.skills[s.id];
+      const level = cur?.level ?? 0;
+      const next = level < s.maxLevel ? skillCost(s, level + 1) : null;
+      return { ...s, level, pending: cur?.pendingLevel ?? null, trainingUntil: cur?.trainingUntilDay ? formatDate(cur.trainingUntilDay * 24, state.startYear, false) : null, nextPoints: next?.points ?? null, nextCost: next ? cents(next.costK * 1e5 * state.economy.inflationIndex) : null, nextDays: next?.days ?? null, available: s.requires.every((r) => (c.skills[r.id]?.level ?? 0) >= r.level) };
+    }),
+    upgrades: UPGRADES.map((u) => {
+      const cur = c.upgrades[u.id];
+      const level = cur?.level ?? 0;
+      const next = u.levels[level];
+      return { id: u.id, name: u.name, description: u.description, level, maxLevel: u.levels.length, installing: cur?.installingLevel ?? null, doneDate: cur?.doneDay ? formatDate(cur.doneDay * 24, state.startYear, false) : null, nextCost: next ? cents(next.costM * 1e8 * state.economy.inflationIndex) : null, nextUpkeepK: next?.upkeepK ?? null, nextDays: next?.days ?? null, nextEffects: next?.effects ?? null, nextUnlocks: next?.unlocks ?? null, requiresTech: u.requiresTech ?? null, requiresCapability: u.requiresCapability ?? null, levels: u.levels };
+    }),
+    capabilities: Object.entries(CAPABILITY_LABELS).map(([k, label]) => ({ id: k, label, unlocked: !!caps[k as keyof typeof caps] })),
+    modifiers: mods,
+    achievements: ACHIEVEMENTS.map((a) => ({ id: a.id, name: a.name, description: a.description, xp: a.xp, unlocked: c.achievements[a.id] !== undefined ? formatDate(c.achievements[a.id], state.startYear, false) : null })),
+  };
+}
+
+// ------------------------------------------------------------------ Market
+
+export function market(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const caps = getCapabilities(c);
+  return {
+    newAircraft: AIRCRAFT_MODELS.map((m) => {
+      const lease = leaseQuote(state, c, m, 0, 100, 'operating', 72);
+      const fin = leaseQuote(state, c, m, 0, 100, 'finance', 120);
+      return { ...m, price: newPrice(state, m), leaseMonthly: lease.monthlyPayment, leaseDeposit: lease.deposit, financeLeaseMonthly: fin.monthlyPayment, deliveryDays: deliveryDays(state, m), leaseDeliveryDays: Math.round(21 + deliveryDays(state, m) / 4), allowed: !m.requires || !!caps[m.requires], grounded: (state.groundedModels[m.id] ?? 0) > state.tick };
+    }),
+    used: state.usedMarket.map((l) => {
+      const m = MODELS[l.modelId];
+      const lease = leaseQuote(state, c, m, l.ageYears, l.condition, 'operating', 48);
+      return { ...l, model: m.name, category: m.category, seatUnits: m.seatUnits, rangeKm: m.rangeKm, cargoKg: m.cargoKg, leaseMonthly: lease.monthlyPayment, leaseDeposit: lease.deposit, newPrice: newPrice(state, m), allowed: !m.requires || !!caps[m.requires], fairValue: marketValueFor(state, m, l.ageYears, l.condition) };
+    }),
+    bases: Object.keys(c.bases),
+  };
+}
+
+// ------------------------------------------------------------------ Competitors
+
+export function competitors(state: WorldState, cid: string) {
+  return Object.values(state.companies).map((c) => {
+    const fleetN = Object.values(state.aircraft).filter((a) => a.companyId === c.id).length;
+    const routesN = Object.values(state.routes).filter((r) => r.companyId === c.id).length;
+    const s30 = sumDays(c, 30);
+    const bs = c.status === 'active' ? balanceSheet(state, c) : null;
+    const share = state.marketHistory[state.marketHistory.length - 1]?.shares[c.id] ?? 0;
+    return {
+      id: c.id,
+      name: c.name,
+      code: c.code,
+      color: c.color,
+      isYou: c.id === cid,
+      isAI: c.isAI,
+      personality: c.ai?.personality ?? null,
+      positioning: POSITIONING_LABEL[c.positioning],
+      status: c.status,
+      hubs: Object.keys(c.bases),
+      region: REGIONS[AIRPORTS[Object.keys(c.bases)[0]]?.region ?? 'NA']?.name,
+      fleet: fleetN,
+      routes: routesN,
+      pax30: s30.pax,
+      revenue30: s30.revenue,
+      profit30: s30.revenue - s30.expenses,
+      reputation: c.reputation.overall,
+      awareness: c.awareness,
+      level: c.level,
+      creditRating: c.creditRating,
+      valuation: c.status === 'active' ? valuation(state, c) : 0,
+      debt: bs ? bs.loans + bs.financeLeases : 0,
+      cash: c.cash,
+      marketShare: share,
+      loadFactor: s30.ask > 0 ? s30.rpk / s30.ask : 0,
+    };
+  });
+}
+
+// ------------------------------------------------------------------ Cargo
+
+export function cargo(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const caps = getCapabilities(c);
+  const cargoRoutes = routes(state, cid).map((r) => {
+    const h = state.routes[r.id].history.slice(-7);
+    return { id: r.id, origin: r.origin, destination: r.destination, cargoKg7: h.reduce((s, x) => s + x.cargoKg, 0), rate: r.prices.cargo };
+  });
+  return {
+    certified: !!caps.cargoOps,
+    contracts: state.cargoContracts.filter((x) => !x.companyId || x.companyId === cid).map((x) => ({ ...x, mine: x.companyId === cid, distanceKm: pairBase(x.origin, x.destination).distanceKm, expires: formatDate(x.expiresDay * 24, state.startYear, false), routeOpen: Object.values(state.routes).some((r) => r.companyId === cid && r.origin === x.origin && r.destination === x.destination) })),
+    routes: cargoRoutes,
+    totalCargoKg: c.stats.totalCargoKg,
+    freighters: Object.values(state.aircraft).filter((a) => a.companyId === cid && MODELS[a.modelId].freighter).length,
+  };
+}
+
+// ------------------------------------------------------------------ News, stats, economy
+
+export function news(state: WorldState, cid: string, limit = 150) {
+  return state.news
+    .filter((n) => !n.private || n.companyId === cid)
+    .slice(-limit)
+    .reverse()
+    .map((n) => ({ ...n, date: formatDate(n.tick, state.startYear), own: n.companyId === cid }));
+}
+
+export function statistics(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  return {
+    totals: c.stats,
+    onTimeRate: c.stats.onTime + c.stats.delayed > 0 ? c.stats.onTime / (c.stats.onTime + c.stats.delayed) : 1,
+    daily: c.history.map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), pax: h.pax, flights: h.flights, fleet: h.fleet, loadFactor: h.ask > 0 ? h.rpk / h.ask : 0, revenue: h.revenue, expenses: h.expenses, valuation: h.valuation, cargoKg: h.cargoKg })),
+    months: c.months.map((m) => ({ label: monthLabel(m.month, state.startYear), revenue: m.revenue, expenses: m.expenses, operatingProfit: m.operatingProfit, netProfit: m.netProfit, pax: m.pax, loadFactor: m.ask > 0 ? m.rpk / m.ask : 0 })),
+    marketShare: state.marketHistory.map((m) => ({ label: formatDate(m.day * 24, state.startYear, false), ...Object.fromEntries(Object.entries(m.shares).map(([k, v]) => [state.companies[k]?.code ?? k, +(v * 100).toFixed(2)])) })),
+    companies: Object.values(state.companies).map((x) => ({ code: x.code, color: x.color, name: x.name })),
+  };
+}
+
+export function economy(state: WorldState) {
+  const e = state.economy;
+  return {
+    fuelPrice: e.fuelPrice * e.inflationIndex,
+    inflationRate: e.inflationRate,
+    inflationIndex: e.inflationIndex,
+    baseRate: e.baseRate,
+    phase: e.phase,
+    cycleIndex: e.cycleIndex,
+    fx: e.fx,
+    regionDemand: e.regionDemand,
+    carbonPrice: e.carbonPrice,
+    leaseMarket: e.leaseMarket,
+    maintenanceCostIndex: e.maintenanceCostIndex,
+    history: e.history.slice(-365).map((h) => ({ ...h, label: formatDate(h.day * 24, state.startYear, false) })),
+    events: state.events.map((ev) => ({ ...ev, ends: formatDate(ev.endTick, state.startYear, false) })),
+  };
+}
+
+export function setupOptions() {
+  return {
+    packages: Object.entries(STARTING_PACKAGES).map(([id, p]) => ({ id, label: p.label, description: p.description, positioning: POSITIONING_LABEL[p.positioning] })),
+    airports: AIRPORT_LIST.filter((a) => a.size >= 1).map((a) => ({ code: a.code, name: a.name, city: a.city, country: a.country, countryName: COUNTRIES[a.country].name, size: a.size, region: a.region })),
+  };
+}

@@ -1,0 +1,8 @@
+node_modules
+dist
+*.db
+*.db-journal
+.env
+apps/server/data
+.claude/settings.local.json
+*.tsbuildinfo

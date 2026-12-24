@@ -1,0 +1,300 @@
+/**
+ * EconomyEngine and EventManager: business cycle, fuel, inflation, interest
+ * rates, currencies, random world events and cargo contract offers.
+ */
+import type { ActiveEvent, EconomyState, WorldState } from '../types';
+import type { RegionId } from '../data/countries';
+import { REGIONS } from '../data/countries';
+import { AIRPORT_LIST, AIRPORTS } from '../data/airports';
+import { MODELS } from '../data/aircraft';
+import { cents } from '../core/money';
+import { chance, gaussian, nextRandom, pick, randInt, randRange } from '../core/rng';
+import { clamp } from '../core/util';
+import { dayOf, HOURS_PER_DAY } from '../core/time';
+import { book, newId, pushNews } from './ledger';
+import { referenceFares, distanceBetween } from './demand';
+
+const REGION_IDS = Object.keys(REGIONS) as RegionId[];
+
+export function initialEconomy(): EconomyState {
+  const fx = {} as Record<RegionId, number>;
+  const rd = {} as Record<RegionId, number>;
+  const carbon = {} as Record<RegionId, number>;
+  for (const r of REGION_IDS) {
+    fx[r] = 1;
+    rd[r] = 1;
+    carbon[r] = r === 'EU' ? 50 : 0;
+  }
+  return {
+    fuelPrice: 0.75,
+    fuelMean: 0.75,
+    inflationIndex: 1,
+    inflationRate: 0.025,
+    baseRate: 0.035,
+    phase: 'expansion',
+    phaseDays: 200,
+    cycleIndex: 1.02,
+    fx,
+    regionDemand: rd,
+    leaseMarket: 1,
+    maintenanceCostIndex: 1,
+    carbonPrice: carbon,
+    history: [],
+  };
+}
+
+const PHASE: Record<EconomyState['phase'], { target: number; minDays: number; meanDays: number; next: EconomyState['phase']; label: string }> = {
+  expansion: { target: 1.06, minDays: 600, meanDays: 1500, next: 'peak', label: 'The global economy has peaked' },
+  peak: { target: 1.1, minDays: 120, meanDays: 250, next: 'recession', label: 'Recession hits the global economy' },
+  recession: { target: 0.86, minDays: 200, meanDays: 420, next: 'recovery', label: 'Economic recovery under way' },
+  recovery: { target: 0.97, minDays: 250, meanDays: 500, next: 'expansion', label: 'Economic expansion returns' },
+};
+
+export function economyDaily(state: WorldState): void {
+  const e = state.economy;
+  const r = state.rng;
+  const ph = PHASE[e.phase];
+  e.phaseDays += 1;
+  if (e.phaseDays > ph.minDays && chance(r, 1 / (ph.meanDays - ph.minDays))) {
+    e.phase = ph.next;
+    e.phaseDays = 0;
+    pushNews(state, {
+      category: 'economy',
+      headline: ph.label,
+      body: e.phase === 'recession' ? 'Passenger and cargo demand is falling across markets. Airlines with high debt and low liquidity are most exposed.' : e.phase === 'expansion' ? 'Demand growth is accelerating. Expansion opportunities are opening up.' : e.phase === 'peak' ? 'Demand is strong but growth is slowing; fuel and interest rates may rise.' : 'Demand is stabilizing and slowly recovering.',
+    });
+  }
+  e.cycleIndex += (PHASE[e.phase].target - e.cycleIndex) * 0.006 + gaussian(r, 0, 0.002);
+  e.cycleIndex = clamp(e.cycleIndex, 0.75, 1.2);
+
+  // Fuel: mean-reverting random walk; booms push prices up.
+  const fuelTarget = e.fuelMean * (0.85 + 0.15 * e.cycleIndex / 1.0);
+  e.fuelPrice += (fuelTarget - e.fuelPrice) * 0.01 + gaussian(r, 0, 0.009) * e.fuelPrice;
+  e.fuelPrice = clamp(e.fuelPrice, 0.35, 2.2);
+
+  // Inflation and central bank
+  const inflTarget = 0.025 + (e.cycleIndex - 1) * 0.08 + (e.fuelPrice / e.fuelMean - 1) * 0.01;
+  e.inflationRate += (inflTarget - e.inflationRate) * 0.01 + gaussian(r, 0, 0.0004);
+  e.inflationRate = clamp(e.inflationRate, -0.01, 0.12);
+  e.inflationIndex *= 1 + e.inflationRate / 365;
+  const rateTarget = clamp(0.015 + 1.5 * (e.inflationRate - 0.02) + 0.3 * (e.cycleIndex - 1), 0.0025, 0.11);
+  e.baseRate += (rateTarget - e.baseRate) * 0.004;
+
+  for (const reg of REGION_IDS) {
+    if (reg !== 'NA') e.fx[reg] = clamp(e.fx[reg] + (1 - e.fx[reg]) * 0.002 + gaussian(r, 0, 0.003), 0.5, 1.6);
+    e.regionDemand[reg] += (1 - e.regionDemand[reg]) * 0.004;
+  }
+  e.leaseMarket += (1 - e.leaseMarket) * 0.004;
+  e.maintenanceCostIndex += (1 - e.maintenanceCostIndex) * 0.003;
+
+  e.history.push({ day: dayOf(state.tick), fuel: +e.fuelPrice.toFixed(4), cycle: +e.cycleIndex.toFixed(4), baseRate: +e.baseRate.toFixed(5), inflation: +e.inflationRate.toFixed(5) });
+  if (e.history.length > 1100) e.history.shift();
+}
+
+// ------------------------------------------------------------------ Events
+
+function addEvent(state: WorldState, type: string, days: number, params: ActiveEvent['params'], headline: string, body: string, category: 'event' | 'economy' | 'airport' | 'industry' = 'event'): void {
+  state.events.push({ id: newId(state, 'ev'), type, startTick: state.tick, endTick: state.tick + Math.round(days * HOURS_PER_DAY), params, headline });
+  pushNews(state, { category, headline, body });
+}
+
+function weightedAirport(state: WorldState, weight: (code: string) => number): string {
+  const list = AIRPORT_LIST.filter((a) => state.airports[a.code].open);
+  let total = 0;
+  for (const a of list) total += weight(a.code);
+  let x = nextRandom(state.rng) * total;
+  for (const a of list) {
+    x -= weight(a.code);
+    if (x <= 0) return a.code;
+  }
+  return list[list.length - 1].code;
+}
+
+function airportsInUse(state: WorldState): Set<string> {
+  const s = new Set<string>();
+  for (const r of Object.values(state.routes)) {
+    s.add(r.origin);
+    s.add(r.destination);
+  }
+  return s;
+}
+
+export function eventsDaily(state: WorldState): void {
+  const r = state.rng;
+  const e = state.economy;
+  const tick = state.tick;
+  // Expire events and revert their temporary effects.
+  for (const ev of state.events) {
+    if (ev.endTick > tick) continue;
+    const ap = typeof ev.params.airport === 'string' ? state.airports[ev.params.airport] : undefined;
+    if (ev.type === 'fuel_shortage' && ap) ap.fuelMultiplier = 1;
+    if (ev.type === 'tourism_boom' && ap) ap.tourismBoost = Math.max(1, ap.tourismBoost / Number(ev.params.factor));
+    if (ev.type === 'production_delay') {
+      for (const m of Object.values(MODELS)) if (m.manufacturer === ev.params.manufacturer) state.productionDelay[m.id] = Math.max(0, (state.productionDelay[m.id] ?? 0) - Number(ev.params.days));
+    }
+  }
+  state.events = state.events.filter((ev) => ev.endTick > tick);
+
+  const used = airportsInUse(state);
+  const relevance = (code: string) => (used.has(code) ? 4 : 1) * AIRPORTS[code].size;
+
+  // Severe weather closures (frequent, short)
+  if (chance(r, 1 / 12)) {
+    const code = weightedAirport(state, (c) => AIRPORTS[c].weatherRisk * relevance(c));
+    const hours = randInt(r, 8, 40);
+    state.airports[code].closedUntil = tick + hours;
+    const a = AIRPORTS[code];
+    addEvent(state, 'weather', hours / 24, { airport: code }, `Severe weather closes ${a.city} (${code})`, `${a.name} is closed for about ${hours} hours. Flights are cancelled.`, 'airport');
+  }
+  if (chance(r, 1 / 90)) {
+    const code = weightedAirport(state, relevance);
+    const days = randInt(r, 1, 3);
+    state.airports[code].strikeUntil = tick + days * 24;
+    addEvent(state, 'airport_strike', days, { airport: code }, `Ground staff strike at ${AIRPORTS[code].city}`, `Heavy delays and cancellations expected at ${code} for ${days} day(s).`, 'airport');
+  }
+  if (chance(r, 1 / 120)) {
+    const code = weightedAirport(state, (c) => (AIRPORTS[c].size >= 3 ? relevance(c) : 0.01));
+    const days = randInt(r, 5, 15);
+    state.airports[code].fuelMultiplier = 1.8;
+    addEvent(state, 'fuel_shortage', days, { airport: code }, `Fuel shortage at ${AIRPORTS[code].city}`, `Fuel suppliers at ${code} are rationing. Local fuel costs +80% for ~${days} days.`, 'airport');
+  }
+  if (chance(r, 1 / 500)) {
+    const f = randRange(r, 1.25, 1.6);
+    e.fuelPrice = clamp(e.fuelPrice * f, 0.35, 2.2);
+    pushNews(state, { category: 'economy', headline: `Oil supply shock: jet fuel jumps ${Math.round((f - 1) * 100)}%`, body: 'Geopolitical tensions disrupt crude supply. Airlines without hedging feel the pain immediately.' });
+  }
+  if (chance(r, 1 / 400)) {
+    const inService = new Map<string, number>();
+    for (const ac of Object.values(state.aircraft)) inService.set(ac.modelId, (inService.get(ac.modelId) ?? 0) + 1);
+    const models = [...inService.keys()];
+    if (models.length) {
+      const id = pick(r, models);
+      const days = randInt(r, 4, 14);
+      state.groundedModels[id] = tick + days * 24;
+      // Manufacturer compensation to operators.
+      for (const ac of Object.values(state.aircraft)) {
+        if (ac.modelId !== id) continue;
+        const c = state.companies[ac.companyId];
+        if (c) book(c, 'otherIncome', cents(days * 15000 * e.inflationIndex * 100));
+      }
+      addEvent(state, 'engine_recall', days, { model: id }, `Authorities ground the ${MODELS[id].name} fleet`, `An engine issue grounds all ${MODELS[id].name} aircraft worldwide for ~${days} days. The manufacturer pays partial compensation.`, 'industry');
+    }
+  }
+  if (chance(r, 1 / 200)) {
+    const code = weightedAirport(state, (c) => (AIRPORTS[c].tourism >= 1.3 ? AIRPORTS[c].tourism : 0.01));
+    const f = randRange(r, 1.25, 1.6);
+    state.airports[code].tourismBoost *= f;
+    const days = randInt(r, 180, 540);
+    addEvent(state, 'tourism_boom', days, { airport: code, factor: f }, `Tourism boom in ${AIRPORTS[code].city}`, `${AIRPORTS[code].city} is the destination of the moment. Leisure demand to ${code} up ${Math.round((f - 1) * 100)}% for about ${Math.round(days / 30)} months.`);
+  }
+  if (chance(r, 1 / 150)) {
+    const closed = Object.entries(state.airports).filter(([, a]) => !a.open).map(([c]) => c);
+    if (closed.length) {
+      const code = pick(r, closed);
+      state.airports[code].open = true;
+      pushNews(state, { category: 'airport', headline: `${AIRPORTS[code].name} opens to commercial traffic`, body: `A new destination is available: ${AIRPORTS[code].city}, ${AIRPORTS[code].country}. Early movers face no competition.` });
+    }
+  }
+  if (chance(r, 1 / 365)) {
+    const code = weightedAirport(state, relevance);
+    const country = AIRPORTS[code].country;
+    const f = randRange(r, 1.08, 1.2);
+    for (const a of AIRPORT_LIST) if (a.country === country) state.airports[a.code].feeMultiplier *= f;
+    pushNews(state, { category: 'industry', headline: `Airport charges rise in ${country}`, body: `Regulators approve a ${Math.round((f - 1) * 100)}% increase in landing and passenger charges at all ${country} airports.` });
+  }
+  if (chance(r, 1 / 700)) {
+    const reg = pick(r, REGION_IDS);
+    const before = e.carbonPrice[reg];
+    e.carbonPrice[reg] = before > 0 ? Math.round(before * 1.25) : randInt(r, 25, 55);
+    pushNews(state, { category: 'industry', headline: `Carbon levy ${before > 0 ? 'raised' : 'introduced'} in ${REGIONS[reg].name}`, body: `Flights departing ${REGIONS[reg].name} now pay ${e.carbonPrice[reg]} USD per tonne of CO2. Sustainability research reduces the impact.` });
+  }
+  if (chance(r, 1 / 300)) {
+    const manufacturers = [...new Set(Object.values(MODELS).filter((m) => m.inProduction).map((m) => m.manufacturer))];
+    const man = pick(r, manufacturers);
+    const days = randInt(r, 60, 180);
+    for (const m of Object.values(MODELS)) if (m.manufacturer === man) state.productionDelay[m.id] = (state.productionDelay[m.id] ?? 0) + days;
+    addEvent(state, 'production_delay', randInt(r, 180, 360), { manufacturer: man, days }, `${man} announces production delays`, `Supply chain problems add about ${days} days to new ${man} deliveries.`, 'industry');
+  }
+  if (chance(r, 1 / 500)) {
+    e.leaseMarket = Math.min(1.6, e.leaseMarket * 1.25);
+    pushNews(state, { category: 'industry', headline: 'Aircraft shortage tightens lease market', body: 'Lessors raise rates as available aircraft become scarce. New leases are about 25% more expensive.' });
+  }
+  if (chance(r, 1 / 500)) {
+    e.maintenanceCostIndex = Math.min(1.6, e.maintenanceCostIndex * 1.15);
+    pushNews(state, { category: 'industry', headline: 'Spare parts prices surge', body: 'Maintenance costs rise about 15% as suppliers struggle with demand.' });
+  }
+  if (chance(r, 1 / 900)) {
+    const reg = pick(r, REGION_IDS);
+    e.regionDemand[reg] *= 0.72;
+    pushNews(state, { category: 'economy', headline: `Health scare hits travel in ${REGIONS[reg].name}`, body: 'Travel demand to and from the region drops sharply and will recover over the coming months.' });
+  }
+  if (chance(r, 1 / 600)) {
+    const reg = pick(r, REGION_IDS.filter((x) => x !== 'NA'));
+    e.fx[reg] *= 0.8;
+    pushNews(state, { category: 'economy', headline: `Currency crisis in ${REGIONS[reg].name}`, body: 'The regional currency falls 20%. Outbound travel from the region becomes more expensive for residents.' });
+  }
+  // Labor strikes at airlines with very low crew morale.
+  for (const c of Object.values(state.companies)) {
+    if (c.status !== 'active' || c.strikeUntilTick > tick) continue;
+    const w = c.workforce;
+    const m = Math.min(w.pilots.morale, w.firstOfficers.morale, w.cabinCrew.morale);
+    if (m < 35 && chance(r, (35 - m) / 900)) {
+      const days = randInt(r, 2, 5);
+      c.strikeUntilTick = tick + days * 24;
+      for (const k of ['pilots', 'firstOfficers', 'cabinCrew'] as const) w[k].morale = Math.min(100, w[k].morale + 8);
+      pushNews(state, { category: c.isAI ? 'competitor' : 'warning', headline: `Crew strike at ${c.name}`, body: `Crews walk out over pay and working conditions for ${days} days. Most flights will be cancelled.`, companyId: c.id });
+    }
+  }
+}
+
+// ------------------------------------------------------------------ Cargo contracts
+
+export function refreshCargoContracts(state: WorldState): void {
+  const day = dayOf(state.tick);
+  state.cargoContracts = state.cargoContracts.filter((c) => c.companyId || c.expiresDay > day);
+  const open = state.cargoContracts.filter((c) => !c.companyId).length;
+  const big = AIRPORT_LIST.filter((a) => a.size >= 3 && state.airports[a.code].open);
+  for (let i = open; i < 14; i++) {
+    const a = pick(state.rng, big);
+    const b = pick(state.rng, big);
+    if (a.code === b.code) continue;
+    const d = distanceBetween(a.code, b.code);
+    if (d < 600 || d > 9000) continue;
+    const ref = referenceFares(d).cargo;
+    const rate = ref * randRange(state.rng, 1.1, 1.45) * state.economy.inflationIndex;
+    state.cargoContracts.push({
+      id: newId(state, 'cc'),
+      origin: a.code,
+      destination: b.code,
+      kgPerWeek: randInt(state.rng, 4, 40) * 5000,
+      ratePerKg: cents(rate * 100),
+      weeks: randInt(state.rng, 8, 52),
+      penaltyPerKg: cents(rate * 50),
+      expiresDay: day + randInt(state.rng, 20, 45),
+    });
+  }
+}
+
+/** Weekly contract settlement: shortfall penalties and completion. */
+export function settleCargoContracts(state: WorldState): void {
+  const day = dayOf(state.tick);
+  for (const ct of state.cargoContracts) {
+    if (!ct.companyId || ct.startDay === undefined) continue;
+    if ((day - ct.startDay) % 7 !== 0 || day === ct.startDay) continue;
+    const c = state.companies[ct.companyId];
+    const delivered = ct.deliveredThisWeek ?? 0;
+    const short = Math.max(0, ct.kgPerWeek - delivered);
+    if (short > 0 && c) {
+      book(c, 'compensation', -cents(short * ct.penaltyPerKg));
+      ct.shortfallKg = (ct.shortfallKg ?? 0) + short;
+    }
+    ct.deliveredThisWeek = 0;
+    ct.weeksDone = (ct.weeksDone ?? 0) + 1;
+    if (ct.weeksDone >= ct.weeks && c) {
+      pushNews(state, { category: 'company', headline: `Cargo contract ${ct.origin}-${ct.destination} completed`, body: `Shortfall over the contract: ${Math.round((ct.shortfallKg ?? 0) / 1000)} t.`, companyId: c.id, private: true });
+      ct.companyId = undefined;
+      ct.expiresDay = -1;
+    }
+  }
+  state.cargoContracts = state.cargoContracts.filter((c) => c.expiresDay !== -1);
+}

@@ -1,0 +1,428 @@
+import type { Cents } from './core/money';
+import type { RngState } from './core/rng';
+import type { CabinConfig } from './data/aircraft';
+import type { FacilityId, Capability } from './data/progression';
+import type { RegionId } from './data/countries';
+
+export type Positioning = 'ultra_low_cost' | 'low_cost' | 'standard' | 'premium' | 'luxury';
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export type CabinClass = 'F' | 'J' | 'Y';
+
+export type LedgerCategory =
+  | 'ticketRevenue' | 'cargoRevenue' | 'ancillaryRevenue' | 'otherIncome'
+  | 'fuel' | 'airportFees' | 'navigation' | 'handling' | 'catering' | 'maintenance' | 'distribution'
+  | 'salaries' | 'training' | 'leases' | 'insurance' | 'marketing' | 'research'
+  | 'infrastructure' | 'administration' | 'carbon' | 'compensation' | 'interest'
+  | 'depreciation' | 'tax' | 'assetSales' | 'otherExpense';
+
+export const REVENUE_CATEGORIES: LedgerCategory[] = ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'];
+
+// ------------------------------------------------------------------ World
+
+export interface EconomyState {
+  /** Jet fuel USD per kg (before inflation index). */
+  fuelPrice: number;
+  fuelMean: number;
+  /** Cumulative price level since start (1 = start). */
+  inflationIndex: number;
+  /** Annual inflation rate. */
+  inflationRate: number;
+  /** Central bank base rate (annual). */
+  baseRate: number;
+  phase: 'expansion' | 'peak' | 'recession' | 'recovery';
+  phaseDays: number;
+  /** Global demand multiplier from the business cycle. */
+  cycleIndex: number;
+  /** Regional exchange-rate index vs USD (1 = start). */
+  fx: Record<RegionId, number>;
+  /** Regional demand multipliers (events, tourism trends). */
+  regionDemand: Record<RegionId, number>;
+  /** Lease market tightness (aircraft shortages). */
+  leaseMarket: number;
+  maintenanceCostIndex: number;
+  /** Carbon levy USD per tonne CO2, per region (0 = none). */
+  carbonPrice: Record<RegionId, number>;
+  history: { day: number; fuel: number; cycle: number; baseRate: number; inflation: number }[];
+}
+
+export interface AirportState {
+  open: boolean;
+  /** Multiplier on landing and passenger fees (regulatory changes). */
+  feeMultiplier: number;
+  /** Extra tourism demand multiplier (tourism booms). */
+  tourismBoost: number;
+  /** Fuel price multiplier (local shortages). */
+  fuelMultiplier: number;
+  /** Closed until tick (weather, strikes). */
+  closedUntil: number;
+  /** Weekly movements used by all companies (recomputed daily). */
+  slotsUsed: number;
+  /** Delay pressure 0..1 from congestion. */
+  congestion: number;
+  /** Ground staff strike until tick (heavy delays and cancellations). */
+  strikeUntil: number;
+}
+
+export interface ActiveEvent {
+  id: string;
+  type: string;
+  startTick: number;
+  endTick: number;
+  /** Free-form parameters (airport, model, region, magnitude). */
+  params: Record<string, string | number>;
+  headline: string;
+}
+
+export interface NewsItem {
+  id: string;
+  tick: number;
+  category: 'economy' | 'company' | 'competitor' | 'event' | 'airport' | 'industry' | 'achievement' | 'warning';
+  headline: string;
+  body: string;
+  companyId?: string;
+  /** Only shown to this company (private notification). */
+  private?: boolean;
+}
+
+export interface UsedListing {
+  id: string;
+  modelId: string;
+  ageYears: number;
+  condition: number;
+  flightHours: number;
+  price: Cents;
+  seller: string;
+  listedDay: number;
+}
+
+export interface StaffCandidate {
+  id: string;
+  name: string;
+  role: ExecutiveRole;
+  skill: number;
+  experience: number;
+  salary: Cents; // annual
+  age: number;
+}
+
+export interface CargoContract {
+  id: string;
+  origin: string;
+  destination: string;
+  kgPerWeek: number;
+  ratePerKg: Cents;
+  weeks: number;
+  penaltyPerKg: Cents;
+  expiresDay: number;
+  /** Set when accepted. */
+  companyId?: string;
+  startDay?: number;
+  weeksDone?: number;
+  deliveredThisWeek?: number;
+  shortfallKg?: number;
+}
+
+export interface WorldState {
+  version: number;
+  id: string;
+  name: string;
+  seed: number;
+  rng: RngState;
+  tick: number;
+  startYear: number;
+  difficulty: Difficulty;
+  nextId: number;
+  economy: EconomyState;
+  airports: Record<string, AirportState>;
+  companies: Record<string, Company>;
+  aircraft: Record<string, Aircraft>;
+  routes: Record<string, Route>;
+  loans: Record<string, Loan>;
+  usedMarket: UsedListing[];
+  staffMarket: StaffCandidate[];
+  cargoContracts: CargoContract[];
+  /** Factory backlog days per model (manufacturer delays). */
+  productionDelay: Record<string, number>;
+  /** Models grounded by authorities until tick. */
+  groundedModels: Record<string, number>;
+  events: ActiveEvent[];
+  news: NewsItem[];
+  /** Today's planned flights (bookings), regenerated at 00:00. */
+  flightsToday: FlightInstance[];
+  /** Daily industry statistics for market share charts. */
+  marketHistory: { day: number; shares: Record<string, number> }[];
+}
+
+// ------------------------------------------------------------------ Company
+
+export type WorkforceCategory = 'pilots' | 'firstOfficers' | 'cabinCrew' | 'engineers' | 'groundStaff' | 'operations' | 'finance' | 'marketing';
+
+export interface Workforce {
+  headcount: number;
+  /** 0..100 average skill. */
+  skill: number;
+  morale: number;
+  fatigue: number;
+  /** Average experience in years. */
+  experience: number;
+  /** Salary multiplier vs market (0.7..1.6). */
+  salaryLevel: number;
+  /** Training program intensity 0..3. */
+  trainingLevel: number;
+  /** Hires in the recruitment pipeline. */
+  pipeline: { count: number; arrivalDay: number }[];
+  /** Promotions in progress (first officers -> captains). */
+  promotions?: { count: number; doneDay: number }[];
+}
+
+export type ExecutiveRole = 'COO' | 'CFO' | 'CMO' | 'CTO' | 'HubManager';
+
+export interface Executive {
+  id: string;
+  name: string;
+  role: ExecutiveRole;
+  skill: number;
+  experience: number;
+  salary: Cents;
+  morale: number;
+  hiredDay: number;
+  contractEndDay: number;
+  /** Base airport for hub managers. */
+  base?: string;
+  age: number;
+}
+
+export interface Base {
+  airport: string;
+  isHub: boolean;
+  openedDay: number;
+  facilities: Record<FacilityId, number>;
+  /** Facility upgrades under construction. */
+  construction: { facility: FacilityId; level: number; doneDay: number }[];
+}
+
+export interface Loan {
+  id: string;
+  companyId: string;
+  kind: 'term' | 'aircraft' | 'emergency';
+  principal: Cents;
+  outstanding: Cents;
+  annualRate: number;
+  termMonths: number;
+  monthsPaid: number;
+  monthlyPayment: Cents;
+  startDay: number;
+  aircraftId?: string;
+}
+
+export interface DayFinance {
+  day: number;
+  revenue: Cents;
+  expenses: Cents;
+  byCategory: Partial<Record<LedgerCategory, Cents>>;
+  pax: number;
+  cargoKg: number;
+  flights: number;
+  seatsFlown: number;
+  ask: number; // available seat km
+  rpk: number; // revenue passenger km
+  cash: Cents;
+  fleet: number;
+  valuation: Cents;
+}
+
+export interface MonthFinance {
+  month: number;
+  revenue: Cents;
+  expenses: Cents;
+  operatingProfit: Cents;
+  netProfit: Cents;
+  byCategory: Partial<Record<LedgerCategory, Cents>>;
+  pax: number;
+  ask: number;
+  rpk: number;
+  cashEnd: Cents;
+  debtEnd: Cents;
+}
+
+export interface Reputation {
+  overall: number;
+  punctuality: number;
+  safety: number;
+  service: number;
+  value: number;
+  cabin: number;
+  employees: number;
+}
+
+export interface AIProfile {
+  personality: string;
+  priceFactor: number;
+  growth: number;
+  maxDebtRatio: number;
+  cashReserveDays: number;
+  categories: string[];
+  configPreset: 'high_density' | 'economy' | 'balanced' | 'business' | 'premium';
+  minRouteKm: number;
+  maxRouteKm: number;
+  leasePreference: number;
+  lastExpansionDay: number;
+  lastReviewDay: number;
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  code: string;
+  color: string;
+  ownerUserId: string | null;
+  isAI: boolean;
+  ai?: AIProfile;
+  hqCountry: string;
+  status: 'active' | 'bankrupt';
+  foundedDay: number;
+  positioning: Positioning;
+  cash: Cents;
+  reputation: Reputation;
+  awareness: number;
+  satisfaction: number;
+  loyalty: number;
+  bases: Record<string, Base>;
+  workforce: Record<WorkforceCategory, Workforce>;
+  executives: Executive[];
+  xp: number;
+  level: number;
+  skillPoints: number;
+  skills: Record<string, { level: number; trainingUntilDay?: number; pendingLevel?: number }>;
+  research: { completed: string[]; active: { techId: string; progress: number }[]; budgetPerDay: Cents; points: number };
+  upgrades: Record<string, { level: number; installingLevel?: number; doneDay?: number }>;
+  marketingPerDay: Cents;
+  maintenancePolicy: 'minimal' | 'standard' | 'intensive';
+  /** Today's running ledger, closed into history at midnight. */
+  ledger: Partial<Record<LedgerCategory, Cents>>;
+  todayStats: { pax: number; cargoKg: number; flights: number; seats: number; ask: number; rpk: number; delayed: number; cancelled: number; satisfactionSum: number };
+  history: DayFinance[];
+  months: MonthFinance[];
+  monthAcc: Partial<Record<LedgerCategory, Cents>>;
+  monthStats: { pax: number; ask: number; rpk: number };
+  taxLossCarry: Cents;
+  creditRating: string;
+  negativeCashDays: number;
+  stats: { totalPax: number; totalFlights: number; totalCargoKg: number; totalRevenue: Cents; peakFleet: number; incidents: number; onTime: number; delayed: number; cancelled: number };
+  achievements: Record<string, number>;
+  lastLevelUpDay?: number;
+  /** Operational factors recomputed daily from workforce coverage and quality. */
+  ops: OpsFactors;
+  /** Labor strike in progress until tick. */
+  strikeUntilTick: number;
+}
+
+export interface OpsFactors {
+  /** Multiplier on turnaround time (>1 = slower) from ground staff coverage/skill. */
+  groundFactor: number;
+  /** Fraction of flights cancelled for lack of crew. */
+  crewCancelRate: number;
+  /** Additive delay probability from fatigue, ops staff and morale. */
+  delayAdd: number;
+  /** Additive breakdown multiplier from engineer coverage/skill (1 = neutral). */
+  engineeringFactor: number;
+  /** Satisfaction points from cabin crew skill/morale. */
+  serviceBonus: number;
+  /** Multiplier on administration overhead from finance staff coverage. */
+  adminFactor: number;
+  /** Multiplier on marketing effectiveness from marketing staff coverage. */
+  marketingFactor: number;
+}
+
+// ------------------------------------------------------------------ Fleet
+
+export interface Rotation {
+  id: string;
+  routeId: string;
+  /** Departure from base, minute of week (0 = Monday 00:00). */
+  startMinute: number;
+}
+
+export interface Aircraft {
+  id: string;
+  companyId: string;
+  modelId: string;
+  registration: string;
+  name: string;
+  builtDay: number; // can be negative (built before world start)
+  acquiredDay: number;
+  ownership: 'owned' | 'leased';
+  lease?: { type: 'operating' | 'finance'; monthlyPayment: Cents; deposit: Cents; startDay: number; endDay: number; termMonths: number; residual: Cents };
+  loanId?: string;
+  config: CabinConfig;
+  base: string;
+  status: 'active' | 'maintenance' | 'grounded' | 'delivering' | 'refit';
+  statusUntilTick: number;
+  condition: number;
+  flightHours: number;
+  cycles: number;
+  hoursSinceA: number;
+  hoursSinceC: number;
+  lastCDay: number;
+  purchasePrice: Cents;
+  bookValue: Cents;
+  rotations: Rotation[];
+  /** Rolling 30-day stats, one entry per day flown. */
+  perf: { day: number; revenue: Cents; cost: Cents; flights: number; pax: number; hours: number }[];
+}
+
+// ------------------------------------------------------------------ Routes
+
+export interface RouteDayStat {
+  day: number;
+  pax: number;
+  paxConnecting: number;
+  seats: number;
+  revenue: Cents;
+  cost: Cents;
+  cargoKg: number;
+  flights: number;
+  demand: number;
+}
+
+export interface Route {
+  id: string;
+  companyId: string;
+  origin: string;
+  destination: string;
+  distanceKm: number;
+  openedDay: number;
+  /** One-way fares (cents) and cargo rate per kg (cents). */
+  prices: { F: Cents; J: Cents; Y: Cents; cargo: Cents };
+  autoPricing: boolean;
+  history: RouteDayStat[];
+  satisfaction: number;
+  /** Unconstrained demand (both directions) captured in today's bookings. */
+  demandToday: number;
+}
+
+/** A scheduled leg operating today, with its bookings. */
+export interface FlightInstance {
+  id: string;
+  companyId: string;
+  aircraftId: string;
+  routeId: string;
+  rotationId: string;
+  from: string;
+  to: string;
+  depTick: number;
+  arrTick: number;
+  blockMin: number;
+  distanceKm: number;
+  seats: CabinConfig;
+  pax: CabinConfig;
+  paxConnecting: number;
+  revenue: Cents;
+  cargoKg: number;
+  cargoRevenue: Cents;
+  ancillary: Cents;
+  status: 'scheduled' | 'airborne' | 'landed' | 'cancelled' | 'delayed';
+  delayMin: number;
+}
+
+export type Capabilities = Partial<Record<Capability, boolean>>;

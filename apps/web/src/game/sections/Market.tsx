@@ -1,0 +1,307 @@
+import { useState } from 'react';
+import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
+import { money, num, pct } from '../../format';
+import { Card, PageHeader, Spinner, Tabs, Modal, Field, Badge, KV, NumberLine, Stat } from '../../ui';
+
+type NewModel = ViewData['market']['newAircraft'][number];
+type Used = ViewData['market']['used'][number];
+
+const CATS = ['all', 'turboprop', 'regional', 'narrowbody', 'widebody', 'jumbo', 'freighter'] as const;
+
+export function Market() {
+  const { data } = useView('market');
+  const [tab, setTab] = useState<'new' | 'used' | 'economy'>('new');
+  const [cat, setCat] = useState<(typeof CATS)[number]>('all');
+  const [buy, setBuy] = useState<{ kind: 'new'; m: NewModel } | { kind: 'used'; l: Used } | null>(null);
+  if (!data) return <Spinner />;
+  return (
+    <div className="space-y-2">
+      <PageHeader title="Market" subtitle="Aircraft from manufacturers and lessors, the second-hand market, and the world economy." />
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'new', label: 'New aircraft' },
+          { id: 'used', label: `Used market (${data.used.length})` },
+          { id: 'economy', label: 'Economy' },
+        ]}
+      />
+      {tab !== 'economy' && (
+        <div className="flex flex-wrap gap-1.5">
+          {CATS.map((c) => (
+            <button key={c} onClick={() => setCat(c)} className={`pill cursor-pointer capitalize ${cat === c ? 'bg-accent-strong text-white' : 'bg-head text-ink-2 hover:bg-line-2'}`}>
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
+      {tab === 'new' && (
+        <Card bodyClass="overflow-x-auto">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Category</th>
+                <th className="num">Capacity</th>
+                <th className="num">Range</th>
+                <th className="num">Fuel kg/km</th>
+                <th className="num">Price</th>
+                <th className="num">Op. lease /mo</th>
+                <th className="num">Delivery</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data.newAircraft
+                .filter((m) => cat === 'all' || m.category === cat)
+                .map((m) => (
+                  <tr key={m.id}>
+                    <td>
+                      <span className="font-medium">{m.name}</span> <span className="text-xs muted">{m.manufacturer}</span>
+                    </td>
+                    <td className="capitalize muted">{m.category}</td>
+                    <td className="num">{m.freighter ? `${num(m.cargoKg / 1000)} t` : `${m.seatUnits} seats`}</td>
+                    <td className="num">{num(m.rangeKm)} km</td>
+                    <td className="num">{m.fuelKgPerKm.toFixed(1)}</td>
+                    <td className="num">{money(m.price)}</td>
+                    <td className="num">{money(m.leaseMonthly)}</td>
+                    <td className="num">{m.deliveryDays} d</td>
+                    <td className="text-right">
+                      {m.grounded ? (
+                        <Badge tone="red">Grounded</Badge>
+                      ) : !m.inProduction ? (
+                        <Badge>Out of production</Badge>
+                      ) : !m.allowed ? (
+                        <Badge tone="amber">Needs {m.requires}</Badge>
+                      ) : (
+                        <button className="btn-primary btn-sm" onClick={() => setBuy({ kind: 'new', m })}>
+                          Acquire
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+      {tab === 'used' && (
+        <Card bodyClass="overflow-x-auto">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th className="num">Age</th>
+                <th className="num">Condition</th>
+                <th className="num">Flight hours</th>
+                <th className="num">Asking price</th>
+                <th className="num">Fair value</th>
+                <th className="num">Lease /mo</th>
+                <th>Seller</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data.used
+                .filter((l) => cat === 'all' || l.category === cat)
+                .map((l) => (
+                  <tr key={l.id}>
+                    <td className="font-medium">{l.model}</td>
+                    <td className="num">{l.ageYears.toFixed(1)} y</td>
+                    <td className="num">{num(l.condition)}%</td>
+                    <td className="num">{num(l.flightHours)}</td>
+                    <td className="num">{money(l.price)}</td>
+                    <td className={`num ${l.price < l.fairValue ? 'text-good' : 'muted'}`}>{money(l.fairValue)}</td>
+                    <td className="num">{money(l.leaseMonthly)}</td>
+                    <td className="muted text-xs">{l.seller}</td>
+                    <td className="text-right">
+                      {!l.allowed ? (
+                        <Badge tone="amber">Locked</Badge>
+                      ) : (
+                        <button className="btn-primary btn-sm" onClick={() => setBuy({ kind: 'used', l })}>
+                          Acquire
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+      {tab === 'economy' && <EconomyPanel />}
+      {buy && <AcquireModal target={buy} bases={data.bases} onClose={() => setBuy(null)} />}
+    </div>
+  );
+}
+
+function AcquireModal({ target, bases, onClose }: { target: { kind: 'new'; m: NewModel } | { kind: 'used'; l: Used }; bases: string[]; onClose: () => void }) {
+  const cmd = useCommand();
+  const fin = useView('finance');
+  const isNew = target.kind === 'new';
+  const freighter = isNew ? target.m.freighter : target.l.category === 'freighter';
+  const [mode, setMode] = useState<'cash' | 'loan' | 'lease' | 'financeLease'>('lease');
+  const [base, setBase] = useState(bases[0] ?? '');
+  const [preset, setPreset] = useState('economy');
+  const [down, setDown] = useState(20);
+  const [term, setTerm] = useState(isNew ? 96 : 60);
+  const price = isNew ? target.m.price : target.l.price;
+  const leaseMonthly = isNew ? target.m.leaseMonthly : target.l.leaseMonthly;
+  const deposit = isNew ? target.m.leaseDeposit : target.l.leaseDeposit;
+  const submit = async () => {
+    const common = { base, ...(freighter ? {} : { preset: preset as 'economy' }) };
+    let res;
+    if (isNew) {
+      if (mode === 'lease' || mode === 'financeLease') res = await cmd.run({ type: 'fleet.lease', modelId: target.m.id, leaseType: mode === 'lease' ? 'operating' : 'finance', termMonths: term, ...common });
+      else res = await cmd.run({ type: 'fleet.buyNew', modelId: target.m.id, financing: mode, downPaymentPct: down / 100, loanTermMonths: term, ...common });
+    } else {
+      res = await cmd.run({ type: 'fleet.buyUsed', listingId: target.l.id, financing: mode === 'financeLease' ? 'lease' : mode, downPaymentPct: down / 100, loanTermMonths: term, leaseTermMonths: term, ...common });
+    }
+    if (res.ok) onClose();
+  };
+  const options: [typeof mode, string][] = isNew
+    ? [
+        ['lease', 'Operating lease'],
+        ['financeLease', 'Finance lease'],
+        ['loan', 'Buy with loan'],
+        ['cash', 'Buy with cash'],
+      ]
+    : [
+        ['lease', 'Operating lease'],
+        ['loan', 'Buy with loan'],
+        ['cash', 'Buy with cash'],
+      ];
+  return (
+    <Modal title={`Acquire ${isNew ? target.m.name : `${target.l.model} (${target.l.ageYears.toFixed(1)} yrs)`}`} onClose={onClose}>
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          {options.map(([id, label]) => (
+            <button key={id} onClick={() => setMode(id)} className={`border px-2 py-2 text-xs font-medium cursor-pointer ${mode === id ? 'border-accent bg-sel text-accent' : 'border-line text-ink-2 hover:border-line-3'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Home base">
+            <select className="input" value={base} onChange={(e) => setBase(e.target.value)}>
+              {bases.map((b) => (
+                <option key={b}>{b}</option>
+              ))}
+            </select>
+          </Field>
+          {!freighter && (
+            <Field label="Cabin configuration">
+              <select className="input" value={preset} onChange={(e) => setPreset(e.target.value)}>
+                <option value="high_density">High density</option>
+                <option value="economy">Economy</option>
+                <option value="balanced">Balanced</option>
+                <option value="business">Business heavy</option>
+                <option value="premium">Premium</option>
+              </select>
+            </Field>
+          )}
+          <Field label={mode === 'cash' ? 'Term (n/a)' : 'Term (months)'}>
+            <input className="input" type="number" min={6} max={240} disabled={mode === 'cash'} value={term} onChange={(e) => setTerm(Number(e.target.value))} />
+          </Field>
+          {mode === 'loan' && (
+            <Field label="Down payment %">
+              <input className="input" type="number" min={0} max={100} value={down} onChange={(e) => setDown(Number(e.target.value))} />
+            </Field>
+          )}
+        </div>
+        <div className="bg-field border border-line p-2">
+          {mode === 'cash' && <KV k="Pay now" v={money(price)} />}
+          {mode === 'loan' && (
+            <>
+              <KV k="Down payment now" v={money((price * down) / 100)} />
+              <KV k="Loan amount" v={money((price * (100 - down)) / 100)} />
+              <KV k="Credit rating" v={fin.data?.creditRating ?? '-'} />
+              <KV k="Indicative rate" v={fin.data ? pct(fin.data.loanOffer.rates.find((r) => r.termMonths >= term)?.annualRate ?? fin.data.loanOffer.rates[3].annualRate, 2) : '-'} />
+            </>
+          )}
+          {mode === 'lease' && (
+            <>
+              <KV k="Monthly lease" v={money(leaseMonthly)} />
+              <KV k="Security deposit" v={money(deposit)} />
+              <KV k="Early return" v="Penalty on remaining payments" />
+            </>
+          )}
+          {mode === 'financeLease' && (
+            <>
+              <KV k="Monthly payment" v={isNew ? money(target.m.financeLeaseMonthly) : '-'} />
+              <KV k="Ownership" v="Transfers at end of term" />
+            </>
+          )}
+          {isNew && <KV k="Delivery" v={`${mode === 'lease' || mode === 'financeLease' ? target.m.leaseDeliveryDays : target.m.deliveryDays} days`} />}
+          <KV k="Your cash" v={fin.data ? money(fin.data.cash) : '-'} />
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn-primary" disabled={cmd.pending || !base} onClick={submit}>
+            Confirm
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function EconomyPanel() {
+  const { goto } = useGame();
+  const s = useGameState().data;
+  if (!s) return <Spinner />;
+  const e = s.economy;
+  const hist = e.history.map((h) => ({ label: h.label, fuel: h.fuel * h.inflation * 1000, cycle: h.cycle * 100, baseRate: h.baseRate * 100 }));
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+        <Stat label="Jet fuel" value={`$${num(e.fuelPrice * 1000)}/t`} />
+        <Stat label="Business cycle" value={<span className="capitalize">{e.phase}</span>} sub={`Demand index ${e.cycleIndex.toFixed(2)}`} />
+        <Stat label="Base rate" value={pct(e.baseRate, 2)} />
+        <Stat label="Inflation" value={pct(e.inflationRate, 1)} sub={`Price level ${e.inflationIndex.toFixed(3)}`} />
+        <Stat label="Carbon price (EU)" value={`$${num(e.carbonPrice.EU)}/t CO2`} sub={`${Object.values(e.carbonPrice).filter((v) => v > 0).length} regions price carbon`} />
+        <Stat label="Lease market" value={e.leaseMarket.toFixed(2)} sub={`Maintenance index ${e.maintenanceCostIndex.toFixed(2)}`} />
+      </div>
+      <div className="grid gap-2 xl:grid-cols-2">
+        <Card title="Fuel price ($/tonne)">{hist.length > 1 ? <NumberLine data={hist} series={[{ key: 'fuel', label: 'Fuel', color: '#b07d12' }]} /> : <div className="text-sm muted">History builds over time.</div>}</Card>
+        <Card title="Demand cycle & base rate">
+          {hist.length > 1 ? (
+            <NumberLine
+              data={hist}
+              legend
+              series={[
+                { key: 'cycle', label: 'Demand index ×100', color: '#2c5d93' },
+                { key: 'baseRate', label: 'Base rate %', color: '#a33b6b' },
+              ]}
+            />
+          ) : (
+            <div className="text-sm muted">History builds over time.</div>
+          )}
+        </Card>
+      </div>
+      <Card title="Active world events" actions={<button className="btn-ghost btn-sm" onClick={() => goto('news')}>News</button>}>
+        {e.events.length === 0 ? (
+          <div className="text-sm text-ink-3">No major events right now.</div>
+        ) : (
+          <ul className="divide-y divide-line-2">
+            {e.events.map((ev) => (
+              <li key={ev.id} className="py-2 text-sm flex justify-between gap-2">
+                <span>{ev.headline}</span>
+                <span className="muted text-xs whitespace-nowrap">until {ev.ends}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card title="Regions: demand, exchange rate, carbon price">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-6 text-sm">
+          {Object.entries(e.regionDemand).map(([r, v]) => (
+            <KV key={r} k={r} v={`${(v * 100).toFixed(0)}% · FX ${e.fx[r as keyof typeof e.fx].toFixed(2)} · CO2 $${e.carbonPrice[r as keyof typeof e.carbonPrice]}`} />
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}

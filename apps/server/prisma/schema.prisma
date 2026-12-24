@@ -1,0 +1,134 @@
+// Airline Empire persistence schema.
+//
+// Development uses SQLite (zero-install). The schema only uses types that map
+// 1:1 to PostgreSQL, so production switches by changing `provider` to
+// "postgresql" and DATABASE_URL. Money is stored as BigInt minor units
+// (cents) - never floating point.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// A human account. Players are separate from companies: one user can own
+/// companies in several worlds, and a world can hold many human companies.
+model User {
+  id           String    @id
+  username     String    @unique
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  sessions     Session[]
+  companies    Company[]
+  worlds       World[]
+}
+
+model Session {
+  token     String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@index([userId])
+}
+
+/// One persistent simulated world (a "save" in single player, a server
+/// shard in future multiplayer).
+model World {
+  id          String          @id
+  name        String
+  seed        Int
+  creatorId   String
+  creator     User            @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  tick        Int             @default(0)
+  status      String          @default("active")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  companies   Company[]
+  snapshots   WorldSnapshot[]
+  commands    CommandLog[]
+  news        NewsItem[]
+  @@index([creatorId])
+}
+
+/// Queryable mirror of every company (human and AI) in a world. The
+/// authoritative simulation state lives in WorldSnapshot; this table is
+/// refreshed in the same transaction as each snapshot so the two never drift.
+model Company {
+  id          String   @id
+  worldId     String
+  world       World    @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  isAI        Boolean
+  name        String
+  code        String
+  status      String
+  cashCents   BigInt
+  valuationCents BigInt
+  fleetSize   Int
+  routeCount  Int
+  reputation  Float
+  level       Int
+  updatedAt   DateTime @updatedAt
+  financials  DailyFinancial[]
+  @@index([worldId])
+  @@index([userId])
+}
+
+/// Full serialized simulation state (gzip JSON). Latest row per world is
+/// loaded on start; a few older rows are kept as rollback points.
+model WorldSnapshot {
+  id        Int      @id @default(autoincrement())
+  worldId   String
+  world     World    @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  tick      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+  @@index([worldId, tick])
+}
+
+/// Append-only log of every accepted command (player or AI-originated via
+/// the API). Together with snapshots this allows audit and replay.
+model CommandLog {
+  id        Int      @id @default(autoincrement())
+  worldId   String
+  world     World    @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  companyId String
+  userId    String?
+  tick      Int
+  type      String
+  payload   String
+  ok        Boolean
+  error     String?
+  createdAt DateTime @default(now())
+  @@index([worldId, tick])
+}
+
+/// Closed daily ledger per company and category (cents). Written once per
+/// simulated day.
+model DailyFinancial {
+  id         Int     @id @default(autoincrement())
+  companyId  String
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  day        Int
+  category   String
+  amountCents BigInt
+  @@unique([companyId, day, category])
+}
+
+model NewsItem {
+  id        String   @id
+  worldId   String
+  world     World    @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  tick      Int
+  category  String
+  headline  String
+  body      String
+  companyId String?
+  createdAt DateTime @default(now())
+  @@index([worldId, tick])
+}

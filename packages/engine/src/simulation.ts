@@ -1,0 +1,214 @@
+/**
+ * SimulationEngine: the fixed-step game loop. 1 tick = 1 game hour.
+ * Independent of any rendering; the server calls advance() on a timer.
+ */
+import type { Company, WorldState } from './types';
+import { MODELS } from './data/aircraft';
+import { cents } from './core/money';
+import { dayOf, hourOf, isMonthStartDay } from './core/time';
+import { clamp, ema } from './core/util';
+import { book, pushNews } from './systems/ledger';
+import { getModifiers, hasCapability } from './systems/modifiers';
+import { generateBookings, referenceFares } from './systems/demand';
+import { executeFlights } from './systems/flights';
+import { closeDay, closeMonth, monthlyFinance, dailyFixedCosts, checkSolvency, declareBankruptcy, computeCreditRating } from './systems/finance';
+import { workforceDaily, refreshStaffMarket, executivesMonthly } from './systems/workforce';
+import { progressionDaily } from './systems/progression';
+import { economyDaily, eventsDaily, refreshCargoContracts, settleCargoContracts } from './systems/economy';
+import { aiDaily } from './systems/ai';
+import { refreshSlots } from './systems/schedule';
+import { refreshUsedMarket, cCheckDue, leaseQuote, aircraftAge } from './systems/fleet';
+import { startCCheck } from './commands';
+import { aircraftModelName } from './systems/finance';
+
+/** Advance the world by n hourly ticks. */
+export function advance(state: WorldState, ticks: number): void {
+  for (let i = 0; i < ticks; i++) step(state);
+}
+
+export function step(state: WorldState): void {
+  state.tick += 1;
+  if (hourOf(state.tick) === 0) {
+    endDay(state, dayOf(state.tick) - 1);
+    startDay(state);
+  }
+  aircraftStatus(state);
+  executeFlights(state);
+}
+
+function aircraftStatus(state: WorldState): void {
+  for (const ac of Object.values(state.aircraft)) {
+    if (ac.status === 'active' || ac.statusUntilTick > state.tick) continue;
+    const wasDelivering = ac.status === 'delivering';
+    ac.status = 'active';
+    const c = state.companies[ac.companyId];
+    if (wasDelivering && c && !c.isAI) {
+      pushNews(state, { category: 'company', headline: `${aircraftModelName(ac.modelId)} ${ac.registration} delivered`, body: `The aircraft has arrived at ${ac.base}${ac.rotations.length ? ' and starts its schedule.' : '. Assign it to a route.'}`, companyId: c.id, private: true });
+    }
+  }
+}
+
+// ------------------------------------------------------------------ Day end
+
+function endDay(state: WorldState, day: number): void {
+  for (const c of Object.values(state.companies)) {
+    if (c.status !== 'active') continue;
+    updateReputation(state, c);
+    closeDay(state, c, day);
+    c.todayStats = { pax: 0, cargoKg: 0, flights: 0, seats: 0, ask: 0, rpk: 0, delayed: 0, cancelled: 0, satisfactionSum: 0 };
+  }
+  if (day % 7 === 0) recordMarketShares(state, day);
+}
+
+function updateReputation(state: WorldState, c: Company): void {
+  const t = c.todayStats;
+  const r = c.reputation;
+  const mods = getModifiers(state, c);
+  const ops = t.flights + t.cancelled;
+  if (ops > 0) {
+    const otp = 1 - (t.delayed * 0.6 + t.cancelled) / ops;
+    r.punctuality = ema(r.punctuality, otp * 100, 0.04);
+  }
+  if (t.pax > 0) {
+    const sat = t.satisfactionSum / Math.max(1, t.pax);
+    c.satisfaction = ema(c.satisfaction, sat, 0.05);
+    r.service = ema(r.service, c.satisfaction, 0.04);
+  }
+  // Value perception: average economy fare against reference.
+  const routes = Object.values(state.routes).filter((x) => x.companyId === c.id);
+  if (routes.length) {
+    const ratio = routes.reduce((s, x) => s + x.prices.Y / 100 / (referenceFares(x.distanceKm).Y * state.economy.inflationIndex), 0) / routes.length;
+    r.value = ema(r.value, clamp(100 - (ratio - 0.75) * 110, 0, 100), 0.03);
+  }
+  const fleet = Object.values(state.aircraft).filter((a) => a.companyId === c.id);
+  if (fleet.length) {
+    const age = fleet.reduce((s, a) => s + aircraftAge(state, a), 0) / fleet.length;
+    const posQ: Record<string, number> = { ultra_low_cost: -12, low_cost: -6, standard: 0, premium: 8, luxury: 14 };
+    r.cabin = ema(r.cabin, clamp(82 - age * 1.8 + (posQ[c.positioning] ?? 0) + mods.satisfaction, 0, 100), 0.03);
+  }
+  r.safety = ema(r.safety, 90, 0.004);
+  r.overall = clamp(0.25 * r.punctuality + 0.15 * r.safety + 0.25 * r.service + 0.15 * r.value + 0.1 * r.cabin + 0.1 * r.employees, 0, 100);
+  // Brand awareness from marketing, word of mouth and decay.
+  const spend = c.marketingPerDay / 100 / state.economy.inflationIndex;
+  const gain = Math.sqrt(Math.max(0, spend) / 1000) * 0.06 * (1 + mods.marketingEfficiency) * c.ops.marketingFactor;
+  const wom = Math.min(0.3, t.pax / 20000) * (c.satisfaction > 65 ? 1 : 0.3);
+  c.awareness = clamp(c.awareness + (gain + wom) * (1 - c.awareness / 100) - 0.06, 0, 100);
+  // Loyalty
+  const target = hasCapability(c, 'loyaltyProgram') ? clamp((c.satisfaction - 50) * 2, 0, 100) : clamp((c.satisfaction - 60) * 0.8, 0, 25);
+  c.loyalty = ema(c.loyalty, target, 0.004 * (1 + mods.loyalty));
+}
+
+function recordMarketShares(state: WorldState, day: number): void {
+  const shares: Record<string, number> = {};
+  let total = 0;
+  for (const c of Object.values(state.companies)) {
+    const h = c.history.slice(-7);
+    const rpk = h.reduce((s, x) => s + x.rpk, 0);
+    shares[c.id] = rpk;
+    total += rpk;
+  }
+  if (total > 0) for (const k in shares) shares[k] = shares[k] / total;
+  state.marketHistory.push({ day, shares });
+  if (state.marketHistory.length > 260) state.marketHistory.shift();
+}
+
+// ------------------------------------------------------------------ Day start
+
+export function startDay(state: WorldState): void {
+  const day = dayOf(state.tick);
+  if (day > 0 && isMonthStartDay(day)) startMonth(state, day);
+  economyDaily(state);
+  eventsDaily(state);
+  for (const c of Object.values(state.companies)) {
+    if (c.status !== 'active') continue;
+    workforceDaily(state, c);
+    dailyFixedCosts(state, c);
+    progressionDaily(state, c);
+    constructionDaily(state, c, day);
+    maintenanceDaily(state, c);
+    if (day % 7 === 3) autoPricing(state, c);
+  }
+  for (const c of Object.values(state.companies)) if (c.isAI && c.status === 'active') aiDaily(state, c);
+  for (const c of Object.values(state.companies)) {
+    if (c.status === 'active' && checkSolvency(state, c)) declareBankruptcy(state, c);
+  }
+  if (day % 7 === 0) settleCargoContracts(state);
+  refreshSlots(state);
+  state.flightsToday = generateBookings(state);
+}
+
+function startMonth(state: WorldState, day: number): void {
+  for (const c of Object.values(state.companies)) {
+    if (c.status !== 'active') continue;
+    closeMonth(state, c, day);
+    monthlyFinance(state, c);
+    executivesMonthly(state, c);
+    leaseExpiries(state, c, day);
+    c.creditRating = computeCreditRating(state, c);
+  }
+  refreshStaffMarket(state);
+  refreshUsedMarket(state);
+  refreshCargoContracts(state);
+}
+
+function leaseExpiries(state: WorldState, c: Company, day: number): void {
+  for (const ac of Object.values(state.aircraft)) {
+    if (ac.companyId !== c.id || !ac.lease || ac.lease.endDay > day) continue;
+    if (ac.lease.type === 'finance') {
+      ac.ownership = 'owned';
+      delete ac.lease;
+      pushNews(state, { category: 'company', headline: `${ac.registration} is now fully owned`, body: 'The finance lease has ended and ownership transferred to your airline.', companyId: c.id, private: true });
+    } else {
+      const q = leaseQuote(state, c, MODELS[ac.modelId], aircraftAge(state, ac), ac.condition, 'operating', 12);
+      ac.lease.monthlyPayment = q.monthlyPayment;
+      ac.lease.endDay = day + 365;
+      ac.lease.termMonths = 12;
+      pushNews(state, { category: 'company', headline: `Lease of ${ac.registration} extended 12 months`, body: `New rate ${(q.monthlyPayment / 100).toLocaleString()} USD/month. Early return penalties apply to the remaining months.`, companyId: c.id, private: true });
+    }
+  }
+}
+
+function constructionDaily(state: WorldState, c: Company, day: number): void {
+  for (const b of Object.values(c.bases)) {
+    const done = b.construction.filter((x) => x.doneDay <= day);
+    for (const d of done) {
+      b.facilities[d.facility] = Math.max(b.facilities[d.facility], d.level);
+      if (!c.isAI) pushNews(state, { category: 'company', headline: `Construction complete at ${b.airport}`, body: `${d.facility} level ${d.level} is now operational.`, companyId: c.id, private: true });
+    }
+    if (done.length) b.construction = b.construction.filter((x) => x.doneDay > day);
+  }
+}
+
+const POLICY_RECOVERY: Record<string, number> = { minimal: 0, standard: 0.02, intensive: 0.06 };
+
+function maintenanceDaily(state: WorldState, c: Company): void {
+  for (const ac of Object.values(state.aircraft)) {
+    if (ac.companyId !== c.id || ac.status === 'delivering') continue;
+    if (ac.hoursSinceA >= 500) {
+      const m = MODELS[ac.modelId];
+      book(c, 'maintenance', -cents(m.maintPerHour * 0.65 * 25 * state.economy.inflationIndex * 100));
+      ac.hoursSinceA = 0;
+      ac.condition = Math.min(100, ac.condition + 2);
+    }
+    ac.condition = Math.min(100, ac.condition + (POLICY_RECOVERY[c.maintenancePolicy] ?? 0));
+    if (ac.status === 'active' && cCheckDue(state, ac)) {
+      startCCheck(state, c, ac);
+      if (!c.isAI) pushNews(state, { category: 'company', headline: `${ac.registration} entered its scheduled C-check`, body: 'Heavy maintenance is mandatory; its flights are cancelled until the check is complete.', companyId: c.id, private: true });
+    }
+  }
+}
+
+/** Automatic pricing for routes with the feature enabled (target load factor ~85%). */
+function autoPricing(state: WorldState, c: Company): void {
+  if (c.isAI || !hasCapability(c, 'autoPricing')) return;
+  for (const r of Object.values(state.routes)) {
+    if (r.companyId !== c.id || !r.autoPricing) continue;
+    const h = r.history.slice(-7);
+    const seats = h.reduce((s, x) => s + x.seats, 0);
+    if (seats === 0) continue;
+    const lf = h.reduce((s, x) => s + x.pax, 0) / seats;
+    const k = lf > 0.92 ? 1.05 : lf > 0.87 ? 1.02 : lf < 0.65 ? 0.95 : lf < 0.78 ? 0.98 : 1;
+    if (k === 1) continue;
+    r.prices = { ...r.prices, F: cents(r.prices.F * k), J: cents(r.prices.J * k), Y: cents(r.prices.Y * k) };
+  }
+}

@@ -1,0 +1,155 @@
+# Airline Empire - Architecture
+
+## 1. Stack
+
+| Layer | Technology | Why |
+|---|---|---|
+| Simulation | `packages/engine` - pure TypeScript, zero dependencies | Deterministic, testable, runs anywhere (server, tests, future workers) |
+| Server | Node.js + Fastify + Prisma | Authoritative game clock, command validation, persistence, REST + Server-Sent Events |
+| Database | SQLite in development, PostgreSQL-ready Prisma schema | Zero-install local play; switch `provider` to `postgresql` for production |
+| Web | React 19 + Vite + Tailwind v4 + TanStack Query + Recharts + d3-geo | Desktop-class UI; custom vector world map (no tile server) |
+| Tests | Vitest | Engine unit and integration tests |
+
+```
+airline-empire/
+  packages/engine/      simulation (no I/O)
+    src/data/           static world data: airports, countries, aircraft, tech, skills, upgrades, AI profiles, events
+    src/core/           money, rng, time, ids
+    src/systems/        demand, flights, finance, fleet, workforce, research, economy, events, ai, progression
+    src/commands.ts     every state change a company can make (human or AI)
+    src/simulation.ts   tick loop (hourly / daily / monthly)
+    src/views.ts        read models for the UI
+    test/               vitest suites
+  apps/server/          Fastify API, auth, world runtime (clock), Prisma persistence
+  apps/web/             React client
+  docs/                 this file
+```
+
+## 2. Core principles
+
+1. **Engine is the only place game rules live.** React never computes economics; it renders view models from the server.
+2. **Server-authoritative.** Clients send *commands* (`{type, payload}`) for a company they own; the server validates ownership, the engine validates game rules. A failed command changes nothing and returns an error message.
+3. **AI uses the same commands.** `AIManager` calls the exact `executeCommand()` path the player uses. No free money, no special rules.
+4. **Players are separate from companies.** `User` owns `Company` rows; a world holds any number of human and AI companies. Nothing assumes a single human.
+5. **Deterministic.** All randomness comes from a seeded PRNG stored inside the world state. Same snapshot + same command sequence = same result.
+6. **Money is integer cents.** All balances, prices and ledger entries are integers in minor units (`Cents`). Formulas may use floats internally but every amount is rounded to whole cents before it touches a balance (`money.ts`). JS integers are exact up to 9e15 cents ($90 trillion).
+7. **Clock independent of rendering.** The server advances game time in fixed ticks (1 tick = 1 game hour). The browser only displays it. Closing the browser auto-pauses a single-player world and saves it.
+
+## 3. Persistence model
+
+The simulation state is one aggregate (`WorldState`), serialized as gzip JSON into `WorldSnapshot`.
+Snapshots are written once per game day while running, after every accepted command (debounced), and on pause/shutdown.
+Each snapshot write is one DB transaction that also:
+
+- upserts the `Company` mirror rows (cash, valuation, fleet size... for leaderboards and account pages),
+- appends closed `DailyFinancial` ledger rows,
+- appends `NewsItem` rows,
+- updates `World.tick`.
+
+Every command is appended to `CommandLog` (accepted or rejected) for audit and replay.
+
+Why a snapshot aggregate instead of one table per aircraft/flight: a busy world executes thousands of flights per game day.
+Writing each through an ORM would make the simulation I/O-bound. The aggregate is saved atomically, so the world can never be persisted in a half-updated financial state.
+For multiplayer, the same runtime runs on a server process per world; companies are addressed by id, and per-user authorization already exists.
+
+### Schema (see `apps/server/prisma/schema.prisma`)
+
+- `User(id, username, passwordHash)`; `Session(token, userId, expiresAt)`
+- `World(id, name, seed, creatorId, tick, status)`
+- `Company(id, worldId, userId?, isAI, name, code, status, cashCents, valuationCents, fleetSize, routeCount, reputation, level)`
+- `WorldSnapshot(worldId, tick, data: gzip JSON)`
+- `CommandLog(worldId, companyId, userId?, tick, type, payload, ok, error)`
+- `DailyFinancial(companyId, day, category, amountCents)`
+- `NewsItem(id, worldId, tick, category, headline, body, companyId?)`
+
+## 4. Simulation architecture
+
+```
+WorldRuntime (server)          setInterval -> engine.advance(state, n ticks)
+  |                            commands    -> engine.executeCommand(state, companyId, cmd)
+  v
+engine.advance()
+  every hour  : execute flights departing this hour (ops outcome, revenue, costs, wear)
+  every day   : economy step, events, demand+bookings for tomorrow's flights, workforce
+                (fatigue/morale/training/hiring pipeline), maintenance, research, skills,
+                upgrades, reputation, daily fixed costs, overdraft, bankruptcy check,
+                achievements, AI decisions
+  every month : loan and lease payments, tax, credit rating, staff market, used-aircraft
+                market refresh, monthly statements
+```
+
+Engine modules map to the requested managers:
+
+| Requested module | Engine file |
+|---|---|
+| TimeManager | `core/time.ts` |
+| SimulationEngine | `simulation.ts` |
+| EconomyEngine | `systems/economy.ts` |
+| EventManager | `systems/events.ts` |
+| AirportManager | `systems/airports.ts` |
+| FleetManager, LeaseManager | `systems/fleet.ts` |
+| RouteManager | `systems/routes.ts`, `systems/schedule.ts` |
+| PassengerEngine | `systems/demand.ts` |
+| LoanManager | `systems/finance.ts` |
+| EmployeeManager | `systems/workforce.ts` |
+| ResearchManager, TechnologyManager | `systems/progression.ts` |
+| AIManager | `systems/ai.ts` |
+| AirlineManager | `commands.ts` + `systems/company.ts` |
+
+All gameplay bonuses flow through one **modifier** table per company (`systems/modifiers.ts`).
+Skills, research, upgrades, hub facilities, key staff and workforce quality all contribute numbers such as `fuelEfficiency` or `turnaroundReduction`; formulas read only the combined value. This keeps every bonus measurable and testable.
+
+## 5. Economic formulas (current calibration)
+
+Distances are great-circle (haversine). Prices in USD before inflation index.
+
+**Block time (min)** = 30 + distance / cruiseSpeed x 60.
+
+**Turnaround (min)** = sizeBase (30/40/55/75 by seats) x (1 - turnaroundReduction) x groundStaffFactor.
+
+**Unconstrained O&D demand (pax/day, one direction)**
+`D = 260 x sqrt(popA x popB) x sqrt(econA x econB) x distFactor(d) x borderFactor x tourism x cycle x season x weekday`
+- `distFactor`: 0.04 below 150 km, linear to 1.0 at 700 km, then `(2000/d)^0.6` beyond 2000 km.
+- `borderFactor`: domestic 1.0, same region 0.75, intercontinental 0.5.
+
+**Class split**: F 2-4%, J 8-22% (business index and distance), Y remainder (leisure + budget sub-segments).
+
+**Reference fare** `refY = 30 + 0.16 x d^0.85`; with `long = min(1, d/6000)`: `refJ = refY x (1.8 + 1.2 long)`, `refF = refY x (4 + 1.5 long)`. Cargo `0.3 + 0.0003 x d` $/kg. Cargo demand `6000 x sqrt(popA x popB) x sqrt(econA x econB) x distance and border factors` kg/day.
+
+**Choice model (multinomial logit)** for each class and segment:
+`U = -a_s x price/ref - b x (time/directTime - 1) + 0.35 x ln(1+dailyFreq) + 0.9 x (rep-50)/50 + 0.6 x (awareness-50)/50 + quality - 0.9 x [connecting]`
+Outside option `U0` (calibrated so a single average airline at reference fare captures ~80% of the market).
+Price sensitivity `a`: budget 3.6, leisure 2.4, business 1.1, premium 0.8. Share = exp(U)/(exp(U0)+sum exp(U)).
+Higher prices therefore reduce both share and total market; adding competitors grows the market with diminishing returns.
+
+**Incumbent carriers**: real-world airlines that are not simulated still serve every market. Each pair has a background frequency `bgFreq = 0.6 x totalDemand / 160`, and an incumbent alternative with utility `-a_s + 0.35 x ln(1 + bgFreq)` (minus penalties for long haul and short-haul First) is added to every logit denominator. A new entrant therefore never captures a whole market just by showing up.
+
+**Connections**: a company with flights A-H and H-C at hub H offers A-C. Fare = (fare AH + fare HC) x 0.8. Connection quality uses scheduled minimum connection time and average wait; connections waiting over 10 h are not offered.
+
+**Fuel (kg)** = burnKgPerKm x d x (1 + 0.005 x age) x (1 - fuelEfficiency) x (0.92 + 0.08 x LF) + 0.4 h of cruise burn. Fuel price ~ $0.75/kg, mean-reverting with shocks.
+
+**Per-flight costs**: landing fee (airport rate x MTOW t), passenger fee per departing pax, navigation $0.07/km x sqrt(MTOW/50), handling, catering by class and positioning, maintenance per block hour x (1 + 0.035 x age) x condition factor x 0.4 (MAINT_COST_FACTOR). Distribution (GDS, card fees, commissions) costs 9% of ticket revenue.
+
+**Periodic costs**: salaries (daily accrual), insurance 0.4%/yr of hull value, base facility upkeep, admin overhead (`2000 + 900 x aircraft + 1500 x bases` USD/day), marketing and R&D budgets, depreciation (straight-line to 15% residual over 25 years), loan interest, lease payments, corporate tax 21% on monthly profit with loss carry-forward.
+
+**Reliability**: breakdown probability per flight = 0.0015 x modelReliability x (1 + ((100-condition)/25)^2) x (1 - reliabilityBonus). Condition falls ~0.025 per block hour (age-scaled); A-checks every 500 FH, C-checks every 6000 FH or 24 months restore it.
+
+**Crew requirement**: crews per aircraft = weeklyBlockHours / 17; captains = FO = crews; cabin = crews x ceil(seats/50); engineers 0.6/aircraft; ground 0.35 per weekly departure; office 3 + 0.5/aircraft. Coverage < 1 raises fatigue; coverage < 0.9 cancels flights proportionally.
+
+**Loans**: 1% arrangement fee, 2% early-repayment fee. Rate = baseRate + ratingSpread (AAA 0.8% ... CCC 9%) + term premium; monthly annuity. Credit limit from assets, EBITDA and rating. Overdraft interest = base + 12%. Bankruptcy after 60 consecutive days of negative cash, or 30 days with negative cash and negative equity.
+
+**Leases**: operating lease 0.68%/month of market value (new), deposit 2 months, early return penalty 50% of remaining payments. Finance lease amortizes full value at loan rate and transfers ownership at term end.
+
+**Valuation** = book equity + 3 x trailing-365-day operating profit (never below book equity, never below 0).
+
+## 6. Roadmap
+
+| Phase | Content | State |
+|---|---|---|
+| 1 Foundation | monorepo, DB, auth, company creation, clock, world, economy, save/load | done |
+| 2 Core airline | airports, aircraft, fleet, routes, scheduling, demand, revenue/cost | done |
+| 3 Business depth | loans, leasing, used market, hubs, employees, training, maintenance, upgrades | done |
+| 4 Progression | skill trees, research, cargo, reputation, brand, segments | done |
+| 5 AI world | AI competitors, planning, fleet, financing, expansion | done |
+| 6 Advanced economy | cycles, events, fuel, seasons, news | done |
+| 7 Polish | UI polish, map, charts, balancing, performance | in progress (see DEVELOPMENT_STATUS.md) |
