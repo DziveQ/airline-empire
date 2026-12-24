@@ -8,6 +8,14 @@ import { toast } from './toast';
 
 const TOKEN_KEY = 'ae.token';
 
+/**
+ * Static build (GitHub Pages): no server. The game runs in a Web Worker in
+ * this browser and saves to IndexedDB; see local/worker.ts.
+ */
+export const STATIC = import.meta.env.VITE_STATIC === '1';
+// The static build has one implicit local player, so it is always signed in.
+if (STATIC && !localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, 'local');
+
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
     super(message);
@@ -24,6 +32,12 @@ export function setToken(token: string | null): void {
 }
 
 export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (STATIC) {
+    const { localRequest } = await import('./local/client');
+    const r = await localRequest(opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'), path, opts.body);
+    if (r.status !== 200) throw new ApiError((r.data as { error?: string })?.error ?? `Request failed (${r.status})`, r.status);
+    return r.data as T;
+  }
   const token = getToken();
   const res = await fetch(`/api${path}`, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
@@ -162,13 +176,8 @@ export function useWorldEvents(worldId: string): void {
   const lastHourly = useRef(0);
   const lastDay = useRef(0);
   useEffect(() => {
-    const token = getToken();
-    let es: EventSource | null = null;
-    let retry: ReturnType<typeof setTimeout> | null = null;
-    let closed = false;
     let pendingDay: ReturnType<typeof setTimeout> | null = null;
-    const onMessage = (msg: MessageEvent) => {
-      const e = JSON.parse(msg.data) as ServerEvent;
+    const onEvent = (e: ServerEvent) => {
       if (e.type === 'tick') {
         qc.setQueryData<GameStateInfo>(['state', worldId], (old) => (old ? { ...old, clock: e.clock, paused: e.paused, speed: e.speed } : old));
         const now = Date.now();
@@ -189,10 +198,28 @@ export function useWorldEvents(worldId: string): void {
         }
       }
     };
+    if (STATIC) {
+      let off: (() => void) | null = null;
+      let cancelled = false;
+      void import('./local/client').then(({ localEvents }) => {
+        if (cancelled) return;
+        off = localEvents(worldId, (e) => onEvent(e as ServerEvent));
+        invalidateGame(qc, worldId);
+      });
+      return () => {
+        cancelled = true;
+        if (pendingDay) clearTimeout(pendingDay);
+        off?.();
+      };
+    }
+    const token = getToken();
+    let es: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
     // The browser stops retrying after an HTTP error (e.g. server restart), so reconnect manually.
     const connect = () => {
       es = new EventSource(`/api/worlds/${worldId}/events?token=${encodeURIComponent(token ?? '')}`);
-      es.onmessage = onMessage;
+      es.onmessage = (msg: MessageEvent) => onEvent(JSON.parse(msg.data) as ServerEvent);
       es.onopen = () => invalidateGame(qc, worldId);
       es.onerror = () => {
         if (closed || es?.readyState !== EventSource.CLOSED) return;

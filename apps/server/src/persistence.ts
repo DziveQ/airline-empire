@@ -45,7 +45,7 @@ export async function saveWorld(state: WorldState, cursor: SaveCursor): Promise<
       maxDay = Math.max(maxDay, d.day);
       for (const [category, amount] of Object.entries(d.byCategory)) {
         if (!amount) continue;
-        financialRows.push({ companyId: c.id, day: d.day, category, amountCents: BigInt(Math.round(amount)) });
+        financialRows.push({ companyId: mirrorId(state, c.id), day: d.day, category, amountCents: BigInt(Math.round(amount)) });
       }
     }
   }
@@ -56,26 +56,7 @@ export async function saveWorld(state: WorldState, cursor: SaveCursor): Promise<
     const old = await tx.worldSnapshot.findMany({ where: { worldId: state.id }, orderBy: { id: 'desc' }, skip: KEEP_SNAPSHOTS, select: { id: true } });
     if (old.length) await tx.worldSnapshot.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
     await tx.world.update({ where: { id: state.id }, data: { tick: state.tick } });
-    for (const c of companies) {
-      const fleetSize = Object.values(state.aircraft).filter((a) => a.companyId === c.id).length;
-      const routeCount = Object.values(state.routes).filter((r) => r.companyId === c.id).length;
-      const row = {
-        name: c.name,
-        code: c.code,
-        status: c.status,
-        cashCents: BigInt(Math.round(c.cash)),
-        valuationCents: BigInt(Math.round(valuation(state, c))),
-        fleetSize,
-        routeCount,
-        reputation: c.reputation.overall,
-        level: c.level,
-      };
-      await tx.company.upsert({
-        where: { id: c.id },
-        create: { id: c.id, worldId: state.id, userId: c.ownerUserId, isAI: !!c.ai, ...row },
-        update: row,
-      });
-    }
+    await writeCompanies(tx, state);
     if (financialRows.length) {
       // SQLite has no skipDuplicates; rows are new by construction (cursor).
       for (let i = 0; i < financialRows.length; i += 500) {
@@ -91,6 +72,55 @@ export async function saveWorld(state: WorldState, cursor: SaveCursor): Promise<
   cursor.financialDay = maxDay;
   // News ids pruned from the state never come back, so the set stays bounded.
   cursor.newsSeen = new Set(state.news.map((n) => n.id));
+}
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/** Upsert the Company mirror rows of one world. */
+async function writeCompanies(tx: Tx, state: WorldState): Promise<void> {
+  for (const c of Object.values(state.companies)) {
+    const fleetSize = Object.values(state.aircraft).filter((a) => a.companyId === c.id).length;
+    const routeCount = Object.values(state.routes).filter((r) => r.companyId === c.id).length;
+    const row = {
+      name: c.name,
+      code: c.code,
+      status: c.status,
+      cashCents: BigInt(Math.round(c.cash)),
+      valuationCents: BigInt(Math.round(valuation(state, c))),
+      fleetSize,
+      routeCount,
+      reputation: c.reputation.overall,
+      level: c.level,
+    };
+    await tx.company.upsert({
+      where: { id: mirrorId(state, c.id) },
+      create: { id: mirrorId(state, c.id), worldId: state.id, userId: c.ownerUserId, isAI: !!c.ai, ...row },
+      update: row,
+    });
+  }
+}
+
+/**
+ * Repairs Company mirrors written before ids were namespaced by world: legacy
+ * rows are renamed, and worlds whose rows another world overwrote get theirs
+ * rebuilt from the latest snapshot. Safe to run on every start.
+ */
+export async function repairCompanyMirrors(): Promise<void> {
+  const legacy = await prisma.company.findMany({ where: { NOT: { id: { contains: ':' } } }, select: { id: true, worldId: true } });
+  for (const c of legacy) await prisma.company.update({ where: { id: c.id }, data: { id: `${c.worldId}:${c.id}` } });
+  const orphaned = await prisma.world.findMany({ where: { companies: { none: {} } }, select: { id: true } });
+  for (const w of orphaned) {
+    const state = await loadLatest(w.id).catch(() => null);
+    if (state) await prisma.$transaction((tx) => writeCompanies(tx, state));
+  }
+}
+
+/**
+ * Engine company ids (co1, co2, ...) repeat in every world, so the mirror
+ * tables key companies by world and engine id together.
+ */
+function mirrorId(state: WorldState, companyId: string): string {
+  return `${state.id}:${companyId}`;
 }
 
 export async function loadLatest(worldId: string): Promise<WorldState | null> {

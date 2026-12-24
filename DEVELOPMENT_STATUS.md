@@ -12,9 +12,10 @@ npm run dev
 ```
 
 - Web UI: http://localhost:5173 (Vite). API: http://127.0.0.1:3001 (Fastify). Vite proxies `/api` to the API.
-- `npm test` runs 54 automated tests (engine and server, about 20 s).
+- `npm test` runs 55 automated tests (engine and server, about 20 s).
 - `npm run typecheck` type-checks the engine, server and web app.
 - `npm run build` builds the web bundle to `apps/web/dist`.
+- Online version (GitHub Pages): https://dziveq.github.io/airline-empire/. It is the same UI built with `npm run build:pages -w @ae/web` (mode `pages`, `apps/web/.env.pages`): the engine runs in a Web Worker in the browser (`apps/web/src/local/worker.ts`) and saves to IndexedDB, so no server is needed. `.github/workflows/pages.yml` deploys it on every push to `master`. Preview locally with the `pages` config in `.claude/launch.json` (http://localhost:4173/airline-empire/).
 - The dev database is SQLite at `apps/server/prisma/data/airline.db`. The Prisma schema is written to stay Postgres-compatible (see "Switching to PostgreSQL").
 
 ## Completed features
@@ -122,6 +123,7 @@ Verified manually in the browser this session:
 - **Web bundle**: about 1 MB minified (Recharts, d3 and world-atlas). Vite warns about the chunk size. Not code-split yet.
 - **npm audit**: 4 high-severity advisories in `effect` and `deepmerge-ts`. These are transitive dependencies of the Prisma CLI tooling, not used at runtime by the game.
 - **Multiplayer**: the data model and API support several human companies in one world, but there is no UI yet to invite or join another player's world.
+- **Pages version**: saves live only in that browser (clearing site data deletes them), there are no accounts or multiplayer, and the simulation pauses 10 s after leaving the game screen. `local/worker.ts` mirrors the server routes and must be kept in sync when routes change.
 - **Mobile**: the UI is built for desktop widths (1280 px and up).
 - **Hot reload noise**: after Vite hot-reloads `api.ts`, the console can show one stale "Cannot read properties of null (reading 'close')" error from the old module. A full reload clears it.
 

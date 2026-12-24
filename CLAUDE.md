@@ -21,7 +21,8 @@ The owner wants a real game, not a prototype. They expect you to write, run, tes
   - Square corners, thin borders and dense 12px type.
   - Toolbar time controls and a bottom status bar.
   - The owner explicitly rejected the generic modern AI or SaaS look (see "UI rules").
-- **Checks pass:** `npm test` (54 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
+- **Checks pass:** `npm test` (55 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
+- **Playable online** at https://dziveq.github.io/airline-empire/ (GitHub Pages, auto-deployed from `master` by `.github/workflows/pages.yml`). That build has no server: the engine runs in a Web Worker and saves to IndexedDB.
 - **Biggest open problem is balance.** The player's starter network loses money. AI margins are too high, and the cargo AI is not viable.
 - **Next work:** `DEVELOPMENT_STATUS.md` → "Exact next development steps".
 
@@ -44,6 +45,13 @@ npm run dev
 ```
 
 The web app is at http://localhost:5173. The API is at http://127.0.0.1:3001, and Vite proxies `/api` to it. `.claude/launch.json` has preview configs named `api` and `web`.
+
+## Two backends, one UI
+
+- **Server mode** (`npm run dev`): `apps/web/src/api.ts` calls the Fastify API under `/api`.
+- **Static mode** (`npm run build:pages -w @ae/web`): `VITE_STATIC=1` comes from `apps/web/.env.pages`. `api()` and `useWorldEvents` then talk to `apps/web/src/local/worker.ts`, which answers the same paths in the browser.
+- When you add or change a server route, update `local/worker.ts` too.
+- The Vite `base` is `/airline-empire/` in `pages` mode.
 
 ## Engine rules (do not break)
 
@@ -73,6 +81,7 @@ Follow these rules:
 
 ## Gotchas
 
+- The DB mirror tables key companies as `<worldId>:<engineCompanyId>`, because engine ids such as `co1` repeat in every world. `repairCompanyMirrors()` fixes legacy rows when the server starts.
 - Tailwind v4 cannot `@apply` a component class such as `btn`. Repeat the utilities instead.
 - In the SSE handler, listen on `res.on('close')`, not `req.raw.on('close')`. The request-close event fires immediately in modern Node, which made the world auto-pause.
 - New aircraft over 5,500 km range need ETOPS research, and widebody and freighter models need their certifications. Tests must account for this.

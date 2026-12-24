@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { registerRoutes } from './routes';
 import { registry } from './runtime';
 import { prisma } from './db';
+import { repairCompanyMirrors } from './persistence';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '127.0.0.1';
@@ -14,6 +15,7 @@ app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
   void reply.code(status).send({ error: status >= 500 ? 'Internal server error.' : err.message });
 });
 
+await repairCompanyMirrors();
 await registerRoutes(app);
 registry.start();
 

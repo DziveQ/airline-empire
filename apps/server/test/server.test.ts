@@ -67,6 +67,22 @@ describe('database save and load', () => {
     const financials = await prisma.dailyFinancial.count({ where: { company: { worldId } } });
     expect(financials).toBeGreaterThan(0);
   });
+
+  it('keeps the mirrors of worlds with identical engine ids apart', async () => {
+    // Same seed and setup, so both worlds use the same company ids (co1, co2...).
+    const otherId = 'w_t_' + randomBytes(4).toString('hex');
+    const { w } = smallWorld(otherId);
+    for (const c of Object.values(w.companies)) if (!c.isAI) c.ownerUserId = userId;
+    await prisma.world.create({ data: { id: otherId, name: w.name, seed: w.seed, creatorId: userId } });
+    const cursor = newCursor(w);
+    await saveWorld(w, cursor);
+    E.advance(w, 24 * 5);
+    await saveWorld(w, cursor);
+    for (const id of [worldId, otherId]) {
+      expect(await prisma.company.count({ where: { worldId: id } })).toBe(Object.keys(w.companies).length);
+      expect(await prisma.dailyFinancial.count({ where: { company: { worldId: id } } })).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('command validation', () => {

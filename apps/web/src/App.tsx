@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plane, LogOut, Plus, Trash2, Play } from 'lucide-react';
-import { api, ApiError, getToken, setToken, type SetupOptions } from './api';
+import { api, ApiError, getToken, setToken, STATIC, type SetupOptions } from './api';
 import { money } from './format';
 import { Card, Field, Spinner, Empty, ConfirmButton } from './ui';
 import { toast } from './toast';
@@ -138,10 +138,16 @@ function Lobby({ me, onOpen, onLogout }: { me: Me; onOpen: (id: string) => void;
   return (
     <div className="h-full flex flex-col">
       <AppBar>
-        Signed in as <span className="text-white">{me.username}</span>
-        <button className="flex items-center gap-1 h-[20px] px-1.5 border border-side-line hover:bg-side-hover hover:text-white cursor-default" onClick={onLogout}>
-          <LogOut size={12} /> Sign out
-        </button>
+        {STATIC ? (
+          <span title="This version runs entirely in your browser. Clearing site data deletes your airlines.">Saved in this browser</span>
+        ) : (
+          <>
+            Signed in as <span className="text-white">{me.username}</span>
+            <button className="flex items-center gap-1 h-[20px] px-1.5 border border-side-line hover:bg-side-hover hover:text-white cursor-default" onClick={onLogout}>
+              <LogOut size={12} /> Sign out
+            </button>
+          </>
+        )}
       </AppBar>
       <div className="flex-1 overflow-y-auto p-2">
         {creating ? (
