@@ -18,6 +18,8 @@ import { breakdownProbability } from './systems/flights';
 import { baseOpenCost, routeOpenCost, POSITIONING_LABEL, STARTING_PACKAGES } from './systems/company';
 import { referenceFares, pairBase, dayDemand, SEGMENTS } from './systems/demand';
 import { marketOfferings } from './systems/estimate';
+import { productEffects, allianceEligibility, allianceDues, partnerAirports } from './systems/commercial';
+import { PRODUCT_DEFS, DEFAULT_PRODUCT, CAMPAIGNS, CAMPAIGN_BY_ID, ALLIANCE_RULES } from './data/commercial';
 
 function co(state: WorldState, cid: string): Company {
   const c = state.companies[cid];
@@ -644,5 +646,101 @@ export function setupOptions() {
   return {
     packages: Object.entries(STARTING_PACKAGES).map(([id, p]) => ({ id, label: p.label, description: p.description, positioning: POSITIONING_LABEL[p.positioning] })),
     airports: AIRPORT_LIST.filter((a) => a.size >= 1).map((a) => ({ code: a.code, name: a.name, city: a.city, country: a.country, countryName: COUNTRIES[a.country].name, size: a.size, region: a.region })),
+  };
+}
+
+// ------------------------------------------------------------------ Commercial (product, marketing, missions, alliances)
+
+export function commercial(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const infl = state.economy.inflationIndex;
+  const pe = productEffects(c);
+  const paxFleet = Object.values(state.aircraft).filter((a) => a.companyId === cid && !MODELS[a.modelId].freighter).length;
+  const day = dayOf(state.tick);
+  const ownRoutes = Object.values(state.routes).filter((r) => r.companyId === cid);
+  const served = [...new Set(ownRoutes.flatMap((r) => [r.origin, r.destination]))].sort();
+  return {
+    positioning: c.positioning,
+    positioningLabel: POSITIONING_LABEL[c.positioning],
+    product: c.product,
+    defaults: DEFAULT_PRODUCT[c.positioning],
+    productDefs: PRODUCT_DEFS,
+    effects: { ...pe, dailyCost: Math.round(pe.perAircraftDay * paxFleet * infl) },
+    paxFleet,
+    refitPerItem: { seats: Math.round(60_000 * paxFleet * infl), ifeStep: Math.round(90_000 * paxFleet * infl), wifiInstall: Math.round(120_000 * paxFleet * infl) },
+    satisfaction: c.satisfaction,
+    awareness: c.awareness,
+    loyalty: c.loyalty,
+    marketingPerDay: c.marketingPerDay,
+    level: c.level,
+    campaignsLaunched: c.campaignsLaunched,
+    catalog: CAMPAIGNS.map((d) => ({ ...d, costPerDay: cents(d.costKPerDay * 1000 * infl * 100), setupCost: cents(d.costKPerDay * 1000 * infl * 100) * 7, locked: c.level < d.minLevel })),
+    active: c.campaigns.map((cp) => {
+      const def = CAMPAIGN_BY_ID[cp.defId];
+      const route = cp.kind === 'route' && cp.target ? state.routes[cp.target] : undefined;
+      return {
+        ...cp,
+        name: def?.name ?? cp.defId,
+        targetLabel: route ? `${route.origin}-${route.destination}` : cp.target ? `${AIRPORTS[cp.target]?.city ?? cp.target} (${cp.target})` : 'Whole network',
+        daysLeft: cp.endDay - day,
+        progress: (day - cp.startDay) / Math.max(1, cp.endDay - cp.startDay),
+      };
+    }),
+    routes: ownRoutes.map((r) => ({ id: r.id, label: `${r.origin}-${r.destination}` })),
+    airports: served.map((code) => ({ code, label: `${AIRPORTS[code].city} (${code})` })),
+  };
+}
+
+export function missions(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const day = dayOf(state.tick);
+  const b = c.missions;
+  const fmt = (m: (typeof b.active)[number]) => ({ ...m, daysLeft: m.deadlineDay !== undefined ? m.deadlineDay - day : m.offerExpiresDay - day, ratio: m.target > 0 ? Math.min(1, Math.max(0, m.progress / m.target)) : 1 });
+  return {
+    offers: b.offers.map(fmt),
+    active: b.active.map(fmt),
+    log: [...b.log].reverse().map((l) => ({ ...l, date: formatDate(l.day * 24, state.startYear, false) })),
+    completed: b.completed,
+    failed: b.failed,
+    nextRefreshIn: Math.max(0, b.nextRefreshDay - day),
+    maxActive: 3,
+  };
+}
+
+export function alliances(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const day = dayOf(state.tick);
+  const reasons = allianceEligibility(state, c);
+  return {
+    mine: c.allianceId,
+    eligible: reasons.length === 0,
+    reasons,
+    rules: { ...ALLIANCE_RULES, joinFee: Math.round(ALLIANCE_RULES.joinFee * state.economy.inflationIndex) },
+    myDues: allianceDues(state, c),
+    cooldownDays: Math.max(0, c.allianceCooldownDay - day),
+    partnerBases: [...partnerAirports(state, c)].sort(),
+    alliances: state.alliances.map((al) => {
+      const members = al.members
+        .map((m) => state.companies[m])
+        .filter(Boolean)
+        .map((m) => {
+          const fleet = Object.values(state.aircraft).filter((a) => a.companyId === m.id).length;
+          const routes = Object.values(state.routes).filter((r) => r.companyId === m.id).length;
+          return { id: m.id, name: m.name, code: m.code, color: m.color, isAI: m.isAI, fleet, routes, bases: Object.keys(m.bases), reputation: m.reputation.overall, joinedDay: al.joined[m.id] ?? 0, joined: formatDate((al.joined[m.id] ?? 0) * 24, state.startYear, false) };
+        });
+      const airports = new Set<string>();
+      for (const r of Object.values(state.routes)) if (al.members.includes(r.companyId)) { airports.add(r.origin); airports.add(r.destination); }
+      return {
+        id: al.id,
+        name: al.name,
+        color: al.color,
+        motto: al.motto,
+        members,
+        full: al.members.length >= ALLIANCE_RULES.maxMembers,
+        fleet: members.reduce((s, m) => s + m.fleet, 0),
+        routes: members.reduce((s, m) => s + m.routes, 0),
+        destinations: airports.size,
+      };
+    }),
   };
 }

@@ -1,6 +1,6 @@
 # Airline Empire - Development Status
 
-Last updated: 24 Dec 2026. Version 0.1 (first playable build).
+Last updated: 27 Dec 2026. Version 0.2 (content expansion, modern UI, some 3D).
 
 ## How to run
 
@@ -12,10 +12,9 @@ npm run dev
 ```
 
 - Web UI: http://localhost:5173 (Vite). API: http://127.0.0.1:3001 (Fastify). Vite proxies `/api` to the API.
-- `npm test` runs 55 automated tests (engine and server, about 20 s).
+- `npm test` runs 65 automated tests (engine and server, about 30 s).
 - `npm run typecheck` type-checks the engine, server and web app.
 - `npm run build` builds the web bundle to `apps/web/dist`.
-- Online version (GitHub Pages): https://dziveq.github.io/airline-empire/. It is the same UI built with `npm run build:pages -w @ae/web` (mode `pages`, `apps/web/.env.pages`): the engine runs in a Web Worker in the browser (`apps/web/src/local/worker.ts`) and saves to IndexedDB, so no server is needed. `.github/workflows/pages.yml` deploys it on every push to `master`. Preview locally with the `pages` config in `.claude/launch.json` (http://localhost:4173/airline-empire/).
 - The dev database is SQLite at `apps/server/prisma/data/airline.db`. The Prisma schema is written to stay Postgres-compatible (see "Switching to PostgreSQL").
 
 ## Completed features
@@ -23,8 +22,8 @@ npm run dev
 ### Engine (`packages/engine`, pure TypeScript, no I/O)
 - Deterministic world simulation. One tick is one game hour. A seeded RNG lives in the state, so the same seed and commands always give the same world, and a saved game continues exactly as the unsaved one would (covered by tests).
 - Money is stored as integer cents everywhere.
-- 399 real airports with IATA code, coordinates, country, region, size, runway, population, economy, tourism and business indices. Live state per airport: slots, congestion, fees, weather risk, strikes and closures.
-- 33 aircraft models (turboprops to A380 and freighters) with range, speed, fuel burn, MTOW, runway, price, maintenance, reliability, cargo and lead times. There are 5 cabin presets and custom F/J/Y layouts.
+- 665 real airports in 164 countries with IATA code, coordinates, country, region, size, runway, population, economy, tourism and business indices. Live state per airport: slots, congestion, fees, weather risk, strikes and closures.
+- 62 aircraft models (utility turboprops, regional jets, narrowbodies including C919 and MC-21, widebodies, jumbos and freighters up to the 777-8F) with range, speed, fuel burn, MTOW, runway, price, maintenance, reliability, cargo and lead times. There are 5 cabin presets and custom F/J/Y layouts.
 - Fleet:
   - Buy new with cash or a loan.
   - Buy used from a rotating market, with cash, a loan or a lease.
@@ -57,6 +56,13 @@ npm run dev
 - Reputation and brand: punctuality, safety, service, value, cabin, employees, awareness, satisfaction and loyalty.
 - Economy: fuel price, economic cycle, base rate, inflation, FX, regional demand and carbon prices. Random events and a news feed.
 - Cargo: belly cargo, freighters, and cargo contracts with penalties.
+- Onboard product (`systems/commercial.ts`, `data/commercial.ts`): catering, IFE, wifi, seats, baggage and amenities. Each option changes satisfaction, demand appeal, ancillary revenue and running cost relative to the positioning default. Seat, screen and wifi changes charge a fleet refit.
+- Marketing campaigns: 8 campaign types (digital, route launch, seat sale, destination, corporate, double miles, TV, sponsorship). They raise demand on a route, airport or segment, awareness and loyalty while they run.
+- Missions (`systems/missions.ts`): a board of 4 contract offers refreshed every 30 days, up to 3 active. Targets scale with the airline's recent results. Rewards are cash and XP; failing at the deadline costs nothing but the chance.
+- Alliances: Polaris, Equinox and Zenith (max 6 members). Joining needs level 3, 3 aircraft and reputation 45, plus a fee and monthly dues. Members get demand and handling bonuses at partner bases and faster loyalty growth. AI airlines join and leave by the same rules.
+- More world events: volcanic ash closures, major events, oil glut, pilot poaching, cyber attacks (mitigated by research), bird strikes, ATC strikes and regional business booms. Annual industry awards.
+- Progression: 62 research techs (new Human resources branch), 38 skills, 21 upgrades and 55 achievements.
+- Save upgrades: `STATE_VERSION` is 2 and `upgradeState()` fills new fields, so v1 saves keep loading.
 - AI competitors (8 airlines per world, 7 personalities) follow exactly the same commands and rules as the player:
   - They plan routes with the same estimator, buy or lease aircraft and hire staff.
   - They adjust prices, invest within budgets, shrink when in trouble, and can go bankrupt.
@@ -66,21 +72,24 @@ npm run dev
 - Multiple worlds per user. The data model is multiplayer-ready: several human companies can share one world. World creation runs the setup wizard (name, code, color, HQ, strategy, difficulty).
 - The server-authoritative clock runs at 1x/2x/5x/10x (game hours per real second), with pause and "advance one day". Only the world creator controls time.
 - The clock never depends on the browser. It pauses automatically 10 s after the last client leaves, and the world unloads after 10 minutes idle.
-- Commands are validated with zod (all 38 command types) and logged to a CommandLog table.
+- Commands are validated with zod (all 45 command types) and logged to a CommandLog table.
 - Persistence:
   - A gzip JSON snapshot of the whole state. The 3 newest are kept.
   - Mirror tables (Company, DailyFinancial, NewsItem) are written in the same transaction.
   - Autosave runs every 60 s, on pause and on shutdown.
 - A live event stream (SSE) sends tick, day and changed events.
-- Read endpoints expose 18 view models (dashboard, fleet, routes, map, finance and others).
+- Read endpoints expose 21 view models (dashboard, fleet, routes, map, finance and others).
 
 ### Web (`apps/web`, React 19 + Vite + Tailwind v4 + TanStack Query + Recharts + d3-geo)
 - Sign-in, world lobby and new-airline wizard with an HQ airport search.
-- Desktop enterprise-style game shell (charcoal grouped sidebar, light grey workspace, square corners, dense 12px tables, toolbar time controls, bottom status bar; theme tokens in `apps/web/src/index.css`) with all 16 sections:
-  - Overview, World Map, Routes, Fleet, Airports, Hubs, Employees, Finance.
-  - Research, Upgrades, Market, Competitors, Cargo, News, Statistics, Company Settings.
+- Modern console-style game shell (navy grouped sidebar, white cards on a cool grey workspace, IBM Plex type, modest radii, segmented time controls, bottom status bar; theme tokens in `apps/web/src/index.css`) with all 19 sections:
+  - Overview, World Map, Missions, News, Statistics.
+  - Routes, Fleet, Airports, Hubs, Cargo.
+  - Market, Marketing & Product, Competitors, Alliances.
+  - Employees, Finance, Research, Upgrades, Company Settings.
 - Top toolbar: time controls (Space toggles pause), date, cash and reputation. Bottom status bar: simulation state and the economy ticker (fuel, phase, base rate, inflation).
-- Interactive world map: pan and zoom, great-circle routes, live aircraft positions, airport details.
+- Interactive world map: pan and zoom, great-circle routes, live aircraft positions, airport details. A "Globe" toggle shows the same data on a three.js globe (`game/Globe3D.tsx`) with lifted route arcs; drag to rotate, click an airport to select it.
+- The acquire dialog shows a small procedural 3D model of the aircraft in the airline's color (`game/Aircraft3D.tsx`).
 - Route planner with live estimates (demand by segment, expected load factor, break-even, weekly P&L, competition). Route detail with pricing, aircraft assignment and history charts.
 - Aircraft detail with a weekly schedule strip, rotations, specs and every fleet action.
 - Finance: KPIs, balance sheet, monthly income statement, loans and leases, budgets.
@@ -95,7 +104,8 @@ npm run dev
   - Demand: fare elasticity, frequency, gravity, segments. Fuel price scaling and hedging.
   - Staff gating and AI behaviour (rule compliance, network change, cash limits, AI bankruptcy).
   - Time progression, determinism and save/load continuation.
-- `apps/server/test`: snapshot round trip, format-version guard, DB save and load with mirrors, command schema validation, password hashing.
+  - Commercial (`commercial.test.ts`): product effects and refit cost, campaigns, missions, alliances, v1 save upgrade.
+- `apps/server/test`: snapshot round trip, newer-format guard, DB save and load with mirrors, command schema validation, password hashing.
 
 ## Current implementation state
 
@@ -120,10 +130,11 @@ Verified manually in the browser this session:
   - The cargo AI (GFL) builds about 11 freighters but loses money.
 - **Estimator vs actual**: the route estimate applies forecasting noise after the capacity cap, so a displayed estimate can slightly exceed capacity. Actual results can differ from estimates by more than the shown accuracy band on congested or hub-heavy routes.
 - **Snapshot size**: about 4-5 MB of JSON before gzip after a year, because of history arrays. Saves are fast, but the size grows with time.
-- **Web bundle**: about 1 MB minified (Recharts, d3 and world-atlas). Vite warns about the chunk size. Not code-split yet.
+- **Web bundle**: about 1.6 MB minified (Recharts, d3, world-atlas and three.js). Vite warns about the chunk size. Not code-split yet; lazy-loading the globe and aircraft preview would remove three.js from the first load.
+- **New systems balance**: product, campaign, mission and alliance numbers are first guesses and have not been tuned in a long simulation.
+- **3D aircraft** shapes are generic per category (engine count from the model name), not per type.
 - **npm audit**: 4 high-severity advisories in `effect` and `deepmerge-ts`. These are transitive dependencies of the Prisma CLI tooling, not used at runtime by the game.
 - **Multiplayer**: the data model and API support several human companies in one world, but there is no UI yet to invite or join another player's world.
-- **Pages version**: saves live only in that browser (clearing site data deletes them), there are no accounts or multiplayer, and the simulation pauses 10 s after leaving the game screen. `local/worker.ts` mirrors the server routes and must be kept in sync when routes change.
 - **Mobile**: the UI is built for desktop widths (1280 px and up).
 - **Hot reload noise**: after Vite hot-reloads `api.ts`, the console can show one stale "Cannot read properties of null (reading 'close')" error from the old module. A full reload clears it.
 
@@ -136,7 +147,7 @@ Verified manually in the browser this session:
    - Tune the estimator so actual results stay within its band.
 2. Multiplayer UX: join a world by invite code, a player list and a creator-only time-control indicator.
 3. Trim the snapshot: cap or compact old daily history (monthly aggregates are already kept) and per-aircraft performance arrays.
-4. Code-split the web bundle: lazy-load the map and the chart-heavy sections.
+4. Code-split the web bundle: lazy-load the map, the 3D components and the chart-heavy sections.
 5. UI polish:
    - Onboarding tooltips and empty states on every section.
    - Keyboard shortcuts for the speeds.
@@ -173,7 +184,7 @@ No raw SQL is used, and money columns are BigInt cents.
   - `simulation.ts`: the hourly and daily loop.
   - `systems/*`: demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more.
   - `views.ts`: read models for the UI.
-  - `data/*`: airports, aircraft, progression trees.
+  - `data/*`: airports (`airports.ts` + `airports2.ts`), countries, aircraft, progression trees, commercial catalog (product, campaigns, alliances).
 - `apps/server/src`:
   - `routes.ts`: the HTTP API and SSE.
   - `runtime.ts`: the world clock and registry.
@@ -182,6 +193,6 @@ No raw SQL is used, and money columns are BigInt cents.
 - `apps/web/src`:
   - `App.tsx`: auth, lobby and wizard.
   - `game/Shell.tsx`: the sidebar, toolbar, status bar and routing.
-  - `game/sections/*`: the 16 sections.
-  - `game/MapCanvas.tsx`, `api.ts`.
+  - `game/sections/*`: the 19 sections.
+  - `game/MapCanvas.tsx` (2D map), `game/Globe3D.tsx` (3D globe), `game/Aircraft3D.tsx` (aircraft preview), `api.ts`.
 - `docs/ARCHITECTURE.md`: design, formulas and calibration.

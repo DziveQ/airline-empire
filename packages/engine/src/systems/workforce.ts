@@ -95,10 +95,13 @@ export function computeOps(state: WorldState, c: Company, req: Requirements): Op
   const finCov = coverage(w.finance, req.finance);
   const mktCov = coverage(w.marketing, req.marketing);
   const lowMorale = CATEGORIES.reduce((s, k) => s + Math.max(0, 45 - w[k].morale), 0) / CATEGORIES.length;
+  const groundFactor = clamp(1 + Math.max(0, 1 - groundCov) * 0.6 - (w.groundStaff.skill - 50) / 500, 0.85, 1.6);
   return {
-    groundFactor: clamp(1 + Math.max(0, 1 - groundCov) * 0.6 - (w.groundStaff.skill - 50) / 500, 0.85, 1.6),
+    groundFactor,
     crewCancelRate,
-    delayAdd: clamp(fatigue * 0.0008 + Math.max(0, 1 - opsCov) * 0.08 - (w.operations.skill - 50) / 1000 - (w.pilots.skill - 50) / 1500 + lowMorale * 0.002, -0.04, 0.3),
+    // Ground staff quality shows up as delays rather than longer planned turnarounds,
+    // so a dip in staffing never makes already-published schedules overlap.
+    delayAdd: clamp(fatigue * 0.0008 + Math.max(0, 1 - opsCov) * 0.08 - (w.operations.skill - 50) / 1000 - (w.pilots.skill - 50) / 1500 + lowMorale * 0.002 + (groundFactor - 1) * 0.25, -0.06, 0.4),
     engineeringFactor: clamp((1 + Math.max(0, 1 - engCov) * 1.5) * (1.15 - w.engineers.skill / 333), 0.7, 3),
     serviceBonus: clamp((w.cabinCrew.skill - 50) / 10 + (w.cabinCrew.morale - 60) / 10, -10, 10),
     adminFactor: clamp(1 + Math.max(0, 1 - finCov) * 0.5 - (w.finance.skill - 50) / 400, 0.8, 1.6),

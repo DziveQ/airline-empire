@@ -21,6 +21,9 @@ import { repayLoan, takeLoan, assertLoanPossible } from './systems/finance';
 import { annualSalary, CATEGORIES, CATEGORY_INFO, requirements, computeOps } from './systems/workforce';
 import { buyUpgrade, cancelResearch, learnSkill, maxBases, startResearch } from './systems/progression';
 import { addAircraft, baseOpenCost, defaultPrices, newBase, routeOpenCost, POSITIONING_LABEL } from './systems/company';
+import { setProduct, launchCampaign, cancelCampaign, joinAlliance, leaveAlliance } from './systems/commercial';
+import { acceptMission, abandonMission } from './systems/missions';
+import { DEFAULT_PRODUCT, CAMPAIGN_BY_ID, type CabinProduct } from './data/commercial';
 
 export type Command =
   | { type: 'fleet.buyNew'; modelId: string; preset?: ConfigPreset; config?: CabinConfig; base: string; financing?: 'cash' | 'loan'; downPaymentPct?: number; loanTermMonths?: number }
@@ -60,7 +63,14 @@ export type Command =
   | { type: 'research.cancel'; techId: string }
   | { type: 'skill.learn'; skillId: string }
   | { type: 'upgrade.buy'; upgradeId: string }
-  | { type: 'cargo.accept'; contractId: string };
+  | { type: 'cargo.accept'; contractId: string }
+  | { type: 'product.set'; product: Partial<CabinProduct> }
+  | { type: 'marketing.launch'; campaignId: string; target?: string }
+  | { type: 'marketing.cancel'; id: string }
+  | { type: 'mission.accept'; missionId: string }
+  | { type: 'mission.abandon'; missionId: string }
+  | { type: 'alliance.join'; allianceId: string }
+  | { type: 'alliance.leave' };
 
 export type CommandResult = { ok: true; message: string; data?: Record<string, unknown> } | { ok: false; error: string };
 
@@ -633,6 +643,7 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     needCash(c, cost, 'rebranding');
     book(c, 'marketing', -cost);
     c.positioning = cmd.positioning;
+    c.product = { ...DEFAULT_PRODUCT[cmd.positioning] };
     c.awareness = Math.max(0, c.awareness - 8);
     return { ok: true, message: `Rebranded as a ${POSITIONING_LABEL[cmd.positioning]} airline.` };
   },
@@ -679,6 +690,36 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     ct.deliveredThisWeek = 0;
     ct.shortfallKg = 0;
     return { ok: true, message: `Contract accepted: ${Math.round(ct.kgPerWeek / 1000)} t/week ${ct.origin}-${ct.destination} for ${ct.weeks} weeks.` };
+  },
+
+  'product.set': (state, c, cmd) => {
+    assert(cmd.product && typeof cmd.product === 'object', 'Missing product settings.');
+    setProduct(state, c, cmd.product);
+    return { ok: true, message: 'Onboard product updated.' };
+  },
+  'marketing.launch': (state, c, cmd) => {
+    launchCampaign(state, c, cmd.campaignId, cmd.target);
+    return { ok: true, message: `${CAMPAIGN_BY_ID[cmd.campaignId].name} launched.` };
+  },
+  'marketing.cancel': (state, c, cmd) => {
+    cancelCampaign(c, cmd.id);
+    return { ok: true, message: 'Campaign cancelled.' };
+  },
+  'mission.accept': (state, c, cmd) => {
+    const m = acceptMission(state, c, cmd.missionId);
+    return { ok: true, message: `Mission accepted: ${m.title}.` };
+  },
+  'mission.abandon': (state, c, cmd) => {
+    abandonMission(c, cmd.missionId);
+    return { ok: true, message: 'Mission abandoned.' };
+  },
+  'alliance.join': (state, c, cmd) => {
+    joinAlliance(state, c, cmd.allianceId);
+    return { ok: true, message: 'Welcome to the alliance.' };
+  },
+  'alliance.leave': (state, c) => {
+    leaveAlliance(state, c);
+    return { ok: true, message: 'You left the alliance.' };
   },
 };
 

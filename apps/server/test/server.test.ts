@@ -35,7 +35,7 @@ describe('snapshot encoding', () => {
     expect(encodeState(w).length).toBeLessThan(JSON.stringify(w).length / 3);
   });
 
-  it('refuses saves from another format version', () => {
+  it('refuses saves from a newer format version', () => {
     const { w } = smallWorld();
     const bad = encodeState({ ...w, version: E.STATE_VERSION + 1 });
     expect(() => decodeState(bad)).toThrow(/not supported/);

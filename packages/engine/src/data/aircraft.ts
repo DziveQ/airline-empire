@@ -72,6 +72,40 @@ const ROWS: Row[] = [
   ['a332f', 'Airbus', 'A330', 'A330-200F', 'freighter', 0, 7400, 871, 6.5, 233, 2700, 241, 4100, 1.0, 70000, true, true, 270],
   ['b77f', 'Boeing', '777', '777F', 'freighter', 0, 9070, 892, 8.5, 348, 3050, 352, 5300, 1.03, 102000, true, true, 300],
   ['b748f', 'Boeing', '747', '747-8F', 'freighter', 0, 8130, 908, 11.5, 448, 3100, 419, 7400, 0.99, 137000, true, false, 0],
+  // Small utility turboprops for island and remote airports.
+  ['c208', 'Cessna', 'Caravan', 'Grand Caravan EX', 'turboprop', 12, 1700, 340, 0.25, 4, 600, 3, 180, 1.1, 300, false, true, 30],
+  ['dhc6', 'De Havilland', 'Twin Otter', 'DHC-6 Twin Otter 400', 'turboprop', 19, 1480, 337, 0.4, 5.7, 450, 7, 300, 1.05, 200, false, true, 45],
+  ['sf340', 'Saab', '340', 'Saab 340B', 'turboprop', 34, 1700, 500, 0.75, 13, 1300, 8, 520, 0.97, 600, false, false, 0],
+  // Regional jets
+  ['e145', 'Embraer', 'ERJ', 'ERJ145', 'regional', 50, 2900, 830, 1.5, 22, 1600, 20, 900, 0.98, 700, false, false, 0],
+  ['crj700', 'Bombardier', 'CRJ', 'CRJ700', 'regional', 70, 2600, 830, 1.9, 34, 1700, 30, 1150, 1.0, 1100, false, false, 0],
+  ['e190', 'Embraer', 'E-Jet', 'E190', 'regional', 114, 4500, 829, 2.4, 51.8, 1700, 50, 1350, 1.05, 2200, false, false, 0],
+  ['e190e2', 'Embraer', 'E-Jet E2', 'E190-E2', 'regional', 114, 5300, 833, 2.2, 56, 1600, 54, 1350, 1.06, 2200, false, true, 90],
+  ['ssj100', 'Sukhoi', 'Superjet', 'Superjet 100', 'regional', 98, 4500, 828, 2.4, 49, 1750, 36, 1600, 0.85, 1800, false, true, 120],
+  ['arj21', 'COMAC', 'ARJ21', 'ARJ21-700', 'regional', 90, 3700, 820, 2.5, 43, 1700, 38, 1500, 0.9, 1500, false, true, 120],
+  // Narrowbodies
+  ['a319ceo', 'Airbus', 'A320ceo', 'A319ceo', 'narrowbody', 156, 6900, 833, 3.0, 75.5, 1950, 89, 1800, 1.04, 3300, false, false, 0],
+  ['a321ceo', 'Airbus', 'A320ceo', 'A321ceo', 'narrowbody', 220, 5900, 833, 3.7, 93.5, 2200, 118, 2050, 1.04, 4800, false, false, 0],
+  ['b73g', 'Boeing', '737NG', '737-700', 'narrowbody', 149, 6370, 842, 2.9, 70, 2100, 89, 1750, 1.06, 3200, false, false, 0],
+  ['b39m', 'Boeing', '737 MAX', '737 MAX 9', 'narrowbody', 220, 6570, 839, 3.15, 88, 2400, 128, 1900, 0.97, 4300, false, true, 165],
+  ['b752', 'Boeing', '757', '757-200', 'narrowbody', 228, 7250, 850, 4.2, 116, 2100, 80, 2600, 1.02, 5500, false, false, 0],
+  ['c919', 'COMAC', 'C919', 'C919', 'narrowbody', 168, 5500, 834, 3.0, 78, 2200, 99, 1950, 0.92, 3600, false, true, 180],
+  ['mc21', 'Irkut', 'MC-21', 'MC-21-300', 'narrowbody', 211, 6000, 870, 3.1, 79, 2300, 91, 1950, 0.9, 3800, false, true, 210],
+  // Widebodies
+  ['a332', 'Airbus', 'A330', 'A330-200', 'widebody', 406, 13450, 871, 6.4, 242, 2500, 238, 3900, 1.01, 14000, false, false, 0],
+  ['a338', 'Airbus', 'A330neo', 'A330-800', 'widebody', 406, 15000, 871, 5.8, 251, 2600, 260, 3800, 0.99, 13000, false, true, 240],
+  ['a346', 'Airbus', 'A340', 'A340-600', 'widebody', 475, 14450, 881, 9.0, 380, 3100, 275, 6200, 0.95, 18000, false, false, 0],
+  ['b764', 'Boeing', '767', '767-400ER', 'widebody', 409, 10400, 851, 6.0, 204, 2900, 230, 4000, 0.97, 13000, false, false, 0],
+  ['b772', 'Boeing', '777', '777-200ER', 'widebody', 470, 13080, 892, 7.6, 297, 3000, 306, 5000, 1.03, 17000, false, false, 0],
+  ['b77l', 'Boeing', '777', '777-200LR', 'widebody', 450, 15840, 892, 7.9, 347, 3000, 346, 5100, 1.02, 15000, false, false, 0],
+  ['b778', 'Boeing', '777X', '777-8', 'widebody', 460, 16190, 905, 7.6, 351, 3050, 410, 5200, 0.95, 19000, false, true, 360],
+  ['b744', 'Boeing', '747', '747-400', 'jumbo', 590, 13450, 913, 12.0, 397, 3000, 260, 8200, 0.94, 20000, false, false, 0],
+  // Freighters
+  ['a321f', 'Airbus', 'A320ceo', 'A321P2F', 'freighter', 0, 3500, 833, 3.8, 93.5, 2200, 35, 2100, 1.02, 28000, true, true, 90],
+  ['b752f', 'Boeing', '757', '757-200PCF', 'freighter', 0, 5800, 850, 4.3, 116, 2100, 30, 2700, 1.0, 39000, true, true, 90],
+  ['md11f', 'McDonnell Douglas', 'MD-11', 'MD-11F', 'freighter', 0, 6700, 876, 9.5, 286, 3100, 140, 6500, 0.92, 91000, true, false, 0],
+  ['a35f', 'Airbus', 'A350', 'A350F', 'freighter', 0, 8700, 903, 7.6, 319, 2900, 420, 4900, 1.02, 111000, true, true, 420],
+  ['b778f', 'Boeing', '777X', '777-8F', 'freighter', 0, 8165, 905, 8.4, 365, 3100, 440, 5400, 0.97, 118000, true, true, 420],
 ];
 
 export const AIRCRAFT_MODELS: AircraftModel[] = ROWS.map((r) => {

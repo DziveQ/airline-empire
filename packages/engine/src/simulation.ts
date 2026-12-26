@@ -20,6 +20,9 @@ import { refreshSlots } from './systems/schedule';
 import { refreshUsedMarket, cCheckDue, leaseQuote, aircraftAge } from './systems/fleet';
 import { startCCheck } from './commands';
 import { aircraftModelName } from './systems/finance';
+import { commercialDaily, alliancesMonthly } from './systems/commercial';
+import { missionsDaily } from './systems/missions';
+import { ALLIANCE_RULES } from './data/commercial';
 
 /** Advance the world by n hourly ticks. */
 export function advance(state: WorldState, ticks: number): void {
@@ -95,7 +98,7 @@ function updateReputation(state: WorldState, c: Company): void {
   c.awareness = clamp(c.awareness + (gain + wom) * (1 - c.awareness / 100) - 0.06, 0, 100);
   // Loyalty
   const target = hasCapability(c, 'loyaltyProgram') ? clamp((c.satisfaction - 50) * 2, 0, 100) : clamp((c.satisfaction - 60) * 0.8, 0, 25);
-  c.loyalty = ema(c.loyalty, target, 0.004 * (1 + mods.loyalty));
+  c.loyalty = ema(c.loyalty, target, 0.004 * (1 + mods.loyalty + (c.allianceId ? ALLIANCE_RULES.loyaltyBonus : 0)));
 }
 
 function recordMarketShares(state: WorldState, day: number): void {
@@ -126,6 +129,8 @@ export function startDay(state: WorldState): void {
     progressionDaily(state, c);
     constructionDaily(state, c, day);
     maintenanceDaily(state, c);
+    commercialDaily(state, c);
+    missionsDaily(state, c);
     if (day % 7 === 3) autoPricing(state, c);
   }
   for (const c of Object.values(state.companies)) if (c.isAI && c.status === 'active') aiDaily(state, c);
@@ -146,6 +151,7 @@ function startMonth(state: WorldState, day: number): void {
     leaseExpiries(state, c, day);
     c.creditRating = computeCreditRating(state, c);
   }
+  alliancesMonthly(state);
   refreshStaffMarket(state);
   refreshUsedMarket(state);
   refreshCargoContracts(state);

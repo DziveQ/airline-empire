@@ -27,7 +27,7 @@ const POSITIONING_TURN: Record<string, number> = { ultra_low_cost: 0.85, low_cos
 export function turnaroundMinutes(state: WorldState, c: Company, model: AircraftModel, airport: string): number {
   const mods = getModifiers(state, c);
   const gh = c.bases[airport]?.facilities.groundHandling ?? 0;
-  const f = (1 - mods.turnaround - 0.04 * gh) * (POSITIONING_TURN[c.positioning] ?? 1) * c.ops.groundFactor;
+  const f = (1 - mods.turnaround - 0.04 * gh) * (POSITIONING_TURN[c.positioning] ?? 1);
   return Math.max(20, Math.round(baseTurn(model) * f));
 }
 

@@ -13,27 +13,25 @@ A deep, grindy commercial airline tycoon game that runs in a desktop browser. Th
 
 The owner wants a real game, not a prototype. They expect you to write, run, test and fix the code yourself, and to make normal engineering decisions without asking for approval each time.
 
-## Where we are (24 Dec 2026)
+## Where we are (27 Dec 2026)
 
-- **v0.1 is playable end to end.** Roadmap phases 1 to 6 are done. Phase 7 (balance, polish, multiplayer UX) is in progress.
-- **UI redesign is done.** The UI was redesigned from a dark "SaaS" look into a traditional desktop enterprise style:
-  - A charcoal sidebar with grouped navigation, and a light grey workspace.
-  - Square corners, thin borders and dense 12px type.
-  - Toolbar time controls and a bottom status bar.
-  - The owner explicitly rejected the generic modern AI or SaaS look (see "UI rules").
-- **Checks pass:** `npm test` (55 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
-- **Playable online** at https://dziveq.github.io/airline-empire/ (GitHub Pages, auto-deployed from `master` by `.github/workflows/pages.yml`). That build has no server: the engine runs in a Web Worker and saves to IndexedDB.
+- **v0.2 is playable end to end.** Roadmap phases 1 to 6 are done. Phase 7 (balance, polish, multiplayer UX) is in progress.
+- **Server only.** The game always runs against the Fastify server. A client-only GitHub Pages build existed briefly and was removed at the owner's request; do not bring it back.
+- **Content expansion (v0.2):** 665 airports in 164 countries, 62 aircraft models, 62 research techs, 38 skills, 21 upgrades, 55 achievements, more world events, plus three new systems: onboard product and marketing campaigns, missions (contracts), and alliances.
+- **UI is a balanced modern console** (Dec 2026). The owner found the first redesign too "old boxy" and also rejects the generic AI or SaaS look. See "UI rules".
+- **Some 3D:** a three.js globe toggle on the World Map and a small procedural 3D aircraft in the acquire dialog. The owner wants a little 3D, not a 3D game.
+- **Checks pass:** `npm test` (65 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
 - **Biggest open problem is balance.** The player's starter network loses money. AI margins are too high, and the cargo AI is not viable.
 - **Next work:** `DEVELOPMENT_STATUS.md` → "Exact next development steps".
 
 ## Layout
 
 npm workspaces monorepo:
-- `packages/engine`: the pure TypeScript simulation, with no I/O. It holds the world state, 38 command types, the hourly and daily loop, systems (demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more), view models and data (399 airports, 33 aircraft models).
+- `packages/engine`: the pure TypeScript simulation, with no I/O. It holds the world state, 45 command types, the hourly and daily loop, systems (demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more), view models and data (665 airports, 62 aircraft models).
 - `apps/server`:
   - Fastify 5 and Prisma 6. Dev uses SQLite at `apps/server/prisma/data/airline.db`, and the schema is Postgres-compatible.
   - Auth, world runtime and clock, SSE events, and snapshot persistence.
-- `apps/web`: React 19, Vite, Tailwind v4, TanStack Query, Recharts and d3-geo. There are 16 game sections in `src/game/sections`.
+- `apps/web`: React 19, Vite, Tailwind v4, TanStack Query, Recharts, d3-geo and three.js. There are 19 game sections in `src/game/sections`.
 
 ## Running
 
@@ -46,13 +44,6 @@ npm run dev
 
 The web app is at http://localhost:5173. The API is at http://127.0.0.1:3001, and Vite proxies `/api` to it. `.claude/launch.json` has preview configs named `api` and `web`.
 
-## Two backends, one UI
-
-- **Server mode** (`npm run dev`): `apps/web/src/api.ts` calls the Fastify API under `/api`.
-- **Static mode** (`npm run build:pages -w @ae/web`): `VITE_STATIC=1` comes from `apps/web/.env.pages`. `api()` and `useWorldEvents` then talk to `apps/web/src/local/worker.ts`, which answers the same paths in the browser.
-- When you add or change a server route, update `local/worker.ts` too.
-- The Vite `base` is `/airline-empire/` in `pages` mode.
-
 ## Engine rules (do not break)
 
 - **Money is integer cents** everywhere in state. Round before you touch a balance.
@@ -61,20 +52,23 @@ The web app is at http://localhost:5173. The API is at http://127.0.0.1:3001, an
 - **All state changes go through `executeCommand(state, companyId, cmd)`.** It returns `{ok, message, data}` or `{ok: false, error}`. AI airlines use the same commands as the player, with no shortcuts.
 - **Views are pure read models** in `views.ts`. The web imports their types only.
 - **New commands** need a zod schema in `apps/server/src/commandSchema.ts`.
+- **New views** go in `views.ts`, the `VIEWS` map in `apps/server/src/routes.ts` and the `ViewData` type in `apps/web/src/api.ts`.
+- **Save format.** `STATE_VERSION` is in `world.ts`. When you add state, bump it and fill the new fields in `upgradeState()`, which the server runs on every load. Older saves must keep loading.
+- **Product effects** are measured against `DEFAULT_PRODUCT[positioning]`, so AI airlines and untouched players are unaffected by the product system.
 
 ## UI rules (owner requirements)
 
 Theme tokens are in `apps/web/src/index.css`:
 - Colors: `ws`, `panel`, `field`, `head`, `line*`, `ink*`, `side*`, `accent`, `good/bad/warn` plus `-bg` and `-line` variants.
-- `--spacing: 3px` and a smaller text scale make every Tailwind utility denser.
-- Component classes: `.card`, `.card-h`, `.btn-*`, `.input`, `.tbl`, `.pill`.
+- Type is IBM Plex Sans and Mono (`@fontsource`). `--spacing: 3.5px` and a compact text scale (body 12.5px).
+- Component classes: `.card`, `.card-h`, `.card-b`, `.tile`, `.btn`, `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.btn-sm`, `.input`, `.label`, `.opt`/`.opt-on` (selectable option rows), `.tbl`, `.pill`.
 
 Shared components are in `apps/web/src/ui.tsx`: Card, Stat, PageHeader, Modal, Tabs, Badge, and the chart helpers.
 
 Follow these rules:
-- Square corners. No `rounded-*`, shadows, gradients, glass or blur, and no pill-shaped buttons.
-- Use dense layouts, thin borders, small type and compact tables.
-- Use traditional buttons, tabs and toolbars.
+- Modern but restrained: deep navy sidebar, white cards on a cool grey workspace, one cobalt accent, signal colors only for status.
+- Modest radii (8px cards, 6px buttons and inputs, 10px modals) and at most a hairline shadow. No gradients, glass, blur, glow or pill-shaped buttons.
+- Keep layouts reasonably dense: thin borders, small type, compact tables with uppercase headers. Underline tabs, segmented time controls.
 - Do not add decorative icons. Icons are allowed only when they carry meaning, such as status or warnings, or in the navigation.
 - Use the theme tokens, not raw Tailwind palette colors such as `slate-*`, `sky-*` or `navy-*`.
 - The owner mentioned a reference screenshot, but it never reached us. If they supply it, match it.

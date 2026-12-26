@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plane, LogOut, Plus, Trash2, Play } from 'lucide-react';
-import { api, ApiError, getToken, setToken, STATIC, type SetupOptions } from './api';
+import { api, ApiError, getToken, setToken, type SetupOptions } from './api';
 import { money } from './format';
 import { Card, Field, Spinner, Empty, ConfirmButton } from './ui';
 import { toast } from './toast';
@@ -51,11 +51,11 @@ export function App() {
 /** Application title bar used outside a game. */
 function AppBar({ children }: { children?: React.ReactNode }) {
   return (
-    <div className="h-[32px] shrink-0 bg-side border-b border-black flex items-center gap-2 px-2 text-side-text">
-      <div className="grid h-[20px] w-[20px] place-items-center bg-accent border border-black/40">
-        <Plane className="text-white -rotate-45" size={12} />
+    <div className="h-[50px] shrink-0 bg-side flex items-center gap-2.5 px-5 text-side-text">
+      <div className="grid h-[28px] w-[28px] place-items-center rounded-[7px] bg-accent">
+        <Plane className="text-white -rotate-45" size={15} />
       </div>
-      <span className="text-sm font-semibold text-white">Airline Empire</span>
+      <span className="text-base font-semibold text-white tracking-[-0.01em]">Airline Empire</span>
       <span className="text-xs text-side-dim">Commercial airline management</span>
       <div className="ml-auto flex items-center gap-2 text-xs">{children}</div>
     </div>
@@ -86,26 +86,29 @@ function AuthScreen({ onAuth }: { onAuth: (u: Me) => void }) {
     <div className="min-h-full flex flex-col">
       <AppBar />
       <div className="flex-1 grid place-items-center p-4">
-        <form onSubmit={submit} className="w-full max-w-[340px] bg-panel border border-side">
-          <div className="h-[26px] flex items-center px-2 bg-side text-white text-sm font-semibold">{mode === 'login' ? 'Sign in' : 'Create account'}</div>
-          <div className="flex items-end gap-px px-3 pt-3 border-b border-line">
+        <form onSubmit={submit} className="card w-full max-w-[380px] overflow-hidden">
+          <div className="px-5 pt-5">
+            <h1 className="text-xl font-semibold">{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
+            <p className="text-sm text-ink-3 mt-0.5">Build an airline from one aircraft to a global network.</p>
+          </div>
+          <div className="flex items-end gap-4 px-5 mt-3 border-b border-line">
             {(['login', 'register'] as const).map((m) => (
-              <button type="button" key={m} onClick={() => setMode(m)} className={`h-[24px] px-3 text-sm border border-line -mb-px cursor-default ${mode === m ? 'bg-panel border-b-panel font-semibold border-t-2 border-t-accent' : 'bg-head text-ink-2'}`}>
+              <button type="button" key={m} onClick={() => setMode(m)} className={`h-[34px] text-sm font-medium border-b-2 -mb-px cursor-pointer ${mode === m ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink'}`}>
                 {m === 'login' ? 'Sign in' : 'New account'}
               </button>
             ))}
           </div>
-          <div className="p-3 space-y-2.5">
+          <div className="px-5 py-4 space-y-3">
             <Field label="Username">
               <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus />
             </Field>
             <Field label="Password" hint={mode === 'register' ? 'At least 6 characters.' : undefined}>
               <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
             </Field>
-            {error && <div className="px-1.5 py-1 text-sm text-bad bg-bad-bg border border-bad-line">{error}</div>}
+            {error && <div className="px-2.5 py-1.5 rounded-[6px] text-sm text-bad bg-bad-bg border border-bad-line">{error}</div>}
           </div>
-          <div className="flex justify-end gap-1 px-3 py-2 bg-head border-t border-line">
-            <button className="btn-primary min-w-[90px]" disabled={busy || !username || !password}>
+          <div className="flex justify-end gap-1 px-5 py-3 bg-head border-t border-line-2">
+            <button className="btn-primary min-w-[110px]" disabled={busy || !username || !password}>
               {busy ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
             </button>
           </div>
@@ -138,18 +141,12 @@ function Lobby({ me, onOpen, onLogout }: { me: Me; onOpen: (id: string) => void;
   return (
     <div className="h-full flex flex-col">
       <AppBar>
-        {STATIC ? (
-          <span title="This version runs entirely in your browser. Clearing site data deletes your airlines.">Saved in this browser</span>
-        ) : (
-          <>
-            Signed in as <span className="text-white">{me.username}</span>
-            <button className="flex items-center gap-1 h-[20px] px-1.5 border border-side-line hover:bg-side-hover hover:text-white cursor-default" onClick={onLogout}>
-              <LogOut size={12} /> Sign out
-            </button>
-          </>
-        )}
+        Signed in as <span className="text-white">{me.username}</span>
+        <button className="flex items-center gap-1.5 h-[28px] px-2.5 rounded-[6px] border border-side-line hover:bg-side-hover hover:text-white cursor-pointer" onClick={onLogout}>
+          <LogOut size={12} /> Sign out
+        </button>
       </AppBar>
-      <div className="flex-1 overflow-y-auto p-2">
+      <div className="flex-1 overflow-y-auto px-5 py-5">
         {creating ? (
           <NewGame
             onCancel={() => setCreating(false)}
@@ -160,7 +157,7 @@ function Lobby({ me, onOpen, onLogout }: { me: Me; onOpen: (id: string) => void;
           />
         ) : (
           <Card
-            className="max-w-[1100px]"
+            className="max-w-[1100px] mx-auto"
             bodyClass=""
             title="Your airlines"
             actions={
@@ -270,7 +267,7 @@ function NewGame({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id
     }
   };
   return (
-    <div className="grid gap-2 max-w-[1100px] lg:grid-cols-[1fr_1.2fr]">
+    <div className="grid gap-2 max-w-[1100px] mx-auto lg:grid-cols-[1fr_1.2fr]">
       <Card title="Found your airline">
         <div className="space-y-2.5">
           <Field label="Airline name">
@@ -283,7 +280,7 @@ function NewGame({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id
             <Field label="Brand color">
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {COLORS.map((c) => (
-                  <button key={c} onClick={() => setColor(c)} className={`h-[18px] w-[18px] cursor-default border ${color === c ? 'border-ink outline-1 outline-offset-1 outline-ink' : 'border-black/20'}`} style={{ background: c }} aria-label={c} />
+                  <button key={c} onClick={() => setColor(c)} className={`h-[22px] w-[22px] rounded-full cursor-pointer border ${color === c ? 'border-ink outline-2 outline-offset-2 outline-ink' : 'border-black/10'}`} style={{ background: c }} aria-label={c} />
                 ))}
               </div>
             </Field>
@@ -297,7 +294,7 @@ function NewGame({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id
                   ['hard', 'Hard', '$20M start'],
                 ] as const
               ).map(([id, label, sub]) => (
-                <button key={id} onClick={() => setDifficulty(id)} className={`border px-2 py-1 text-left cursor-default ${difficulty === id ? 'border-accent bg-sel' : 'border-line bg-field hover:border-line-3'}`}>
+                <button key={id} onClick={() => setDifficulty(id)} className={`opt ${difficulty === id ? 'opt-on' : ''}`}>
                   <div className="text-sm font-medium">{label}</div>
                   <div className="text-xs text-ink-3">{sub}</div>
                 </button>
@@ -307,7 +304,7 @@ function NewGame({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id
           <Field label="Business strategy">
             <div className="space-y-1">
               {opts.data.packages.map((p) => (
-                <button key={p.id} onClick={() => setPkg(p.id)} className={`w-full border px-2 py-1.5 text-left cursor-default ${pkg === p.id ? 'border-accent bg-sel' : 'border-line bg-field hover:border-line-3'}`}>
+                <button key={p.id} onClick={() => setPkg(p.id)} className={`opt ${pkg === p.id ? 'opt-on' : ''}`}>
                   <div className="flex items-center justify-between text-sm font-medium">
                     {p.label}
                     <span className="text-xs text-ink-3">{p.positioning}</span>
@@ -322,7 +319,7 @@ function NewGame({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id
       <Card title="Headquarters">
         <div className="space-y-2">
           <input className="input" placeholder="Search airports, cities, countries..." value={search} onChange={(e) => setSearch(e.target.value)} />
-          <div className="h-[420px] overflow-y-auto border border-line bg-field">
+          <div className="h-[420px] overflow-y-auto border border-line rounded-[6px] bg-field">
             <table className="tbl">
               <thead>
                 <tr>
@@ -349,7 +346,7 @@ function NewGame({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id
               HQ: <span className="font-semibold text-ink">{hqInfo.name}</span> ({hqInfo.code}), {hqInfo.countryName}
             </div>
           )}
-          <div className="flex justify-end gap-1 -mx-2 -mb-2 px-2 py-1.5 bg-head border-t border-line">
+          <div className="flex justify-end gap-1 -mx-3 -mb-3 mt-1 px-3 py-2.5 bg-head border-t border-line-2 rounded-b-[8px]">
             <button className="btn-ghost" onClick={onCancel}>
               Cancel
             </button>

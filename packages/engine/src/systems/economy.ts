@@ -128,7 +128,7 @@ export function eventsDaily(state: WorldState): void {
     if (ev.endTick > tick) continue;
     const ap = typeof ev.params.airport === 'string' ? state.airports[ev.params.airport] : undefined;
     if (ev.type === 'fuel_shortage' && ap) ap.fuelMultiplier = 1;
-    if (ev.type === 'tourism_boom' && ap) ap.tourismBoost = Math.max(1, ap.tourismBoost / Number(ev.params.factor));
+    if ((ev.type === 'tourism_boom' || ev.type === 'major_event') && ap) ap.tourismBoost = Math.max(1, ap.tourismBoost / Number(ev.params.factor));
     if (ev.type === 'production_delay') {
       for (const m of Object.values(MODELS)) if (m.manufacturer === ev.params.manufacturer) state.productionDelay[m.id] = Math.max(0, (state.productionDelay[m.id] ?? 0) - Number(ev.params.days));
     }
@@ -233,6 +233,7 @@ export function eventsDaily(state: WorldState): void {
     e.fx[reg] *= 0.8;
     pushNews(state, { category: 'economy', headline: `Currency crisis in ${REGIONS[reg].name}`, body: 'The regional currency falls 20%. Outbound travel from the region becomes more expensive for residents.' });
   }
+  moreEvents(state, relevance);
   // Labor strikes at airlines with very low crew morale.
   for (const c of Object.values(state.companies)) {
     if (c.status !== 'active' || c.strikeUntilTick > tick) continue;
@@ -297,4 +298,109 @@ export function settleCargoContracts(state: WorldState): void {
     }
   }
   state.cargoContracts = state.cargoContracts.filter((c) => c.expiresDay !== -1);
+}
+
+const MAJOR_EVENTS = ['an international expo', 'a football tournament final', 'the summer games', 'a major music festival', 'a world business congress', 'a motor racing grand prix', 'a royal wedding', 'a global tech summit'];
+
+/** Additional world events added in v0.2. */
+function moreEvents(state: WorldState, relevance: (code: string) => number): void {
+  const r = state.rng;
+  const e = state.economy;
+  const tick = state.tick;
+  const day = dayOf(tick);
+  // Volcanic ash cloud closes every airport within ~900 km.
+  if (chance(r, 1 / 700)) {
+    const code = weightedAirport(state, relevance);
+    const hours = randInt(r, 24, 96);
+    const hit = AIRPORT_LIST.filter((a) => state.airports[a.code].open && distanceBetween(code, a.code) <= 900);
+    for (const a of hit) state.airports[a.code].closedUntil = Math.max(state.airports[a.code].closedUntil, tick + hours);
+    addEvent(state, 'volcanic_ash', hours / 24, { airport: code }, `Volcanic ash cloud grounds flights around ${AIRPORTS[code].city}`, `An eruption spreads ash over the region. ${hit.length} airports are closed for about ${Math.round(hours / 24)} day(s).`, 'airport');
+  }
+  // Major events lift demand to a city for a few weeks.
+  if (chance(r, 1 / 150)) {
+    const code = weightedAirport(state, (c) => (AIRPORTS[c].size >= 3 ? relevance(c) : 0.01));
+    const f = randRange(r, 1.3, 1.7);
+    const days = randInt(r, 10, 30);
+    state.airports[code].tourismBoost *= f;
+    const what = pick(r, MAJOR_EVENTS);
+    addEvent(state, 'major_event', days, { airport: code, factor: f }, `${AIRPORTS[code].city} hosts ${what}`, `Visitors pour in: demand to ${code} is up ${Math.round((f - 1) * 100)}% for about ${days} days.`);
+  }
+  // Oil glut
+  if (chance(r, 1 / 500)) {
+    const f = randRange(r, 0.65, 0.8);
+    e.fuelPrice = clamp(e.fuelPrice * f, 0.35, 2.2);
+    pushNews(state, { category: 'economy', headline: `Oil glut: jet fuel falls ${Math.round((1 - f) * 100)}%`, body: 'Producers flood the market. Airlines with heavy hedges miss out on the windfall.' });
+  }
+  // Pilot poaching wave
+  if (chance(r, 1 / 450)) {
+    for (const c of Object.values(state.companies)) {
+      if (c.status !== 'active') continue;
+      c.workforce.pilots.morale = clamp(c.workforce.pilots.morale - 6, 0, 100);
+      c.workforce.firstOfficers.morale = clamp(c.workforce.firstOfficers.morale - 6, 0, 100);
+    }
+    pushNews(state, { category: 'industry', headline: 'Pilot shortage sparks poaching wave', body: 'Fast-growing carriers offer signing bonuses. Pilot morale drops everywhere; competitive pay keeps crews loyal.' });
+  }
+  // Cyber attack on one airline
+  if (chance(r, 1 / 600)) {
+    const active = Object.values(state.companies).filter((c) => c.status === 'active');
+    if (active.length) {
+      const c = pick(r, active);
+      const fleet = Object.values(state.aircraft).filter((a) => a.companyId === c.id).length;
+      if (c.research.completed.includes('dig4')) {
+        pushNews(state, { category: c.isAI ? 'competitor' : 'company', headline: `${c.name} repels a cyber attack`, body: 'The security operations center contained the intrusion before any systems went down.', companyId: c.id });
+      } else {
+        const cost = cents((200_000 + 20_000 * fleet) * e.inflationIndex * 100);
+        book(c, 'otherExpense', -cost);
+        c.reputation.punctuality = clamp(c.reputation.punctuality - 4, 0, 100);
+        c.satisfaction = clamp(c.satisfaction - 3, 0, 100);
+        pushNews(state, { category: c.isAI ? 'competitor' : 'warning', headline: `Cyber attack disrupts ${c.name}`, body: `Booking and check-in systems were down for hours. Recovery costs ${(cost / 100).toLocaleString()} USD. Cyber Security Operations research prevents this.`, companyId: c.id });
+      }
+    }
+  }
+  // Bird strike or technical incident on one aircraft
+  if (chance(r, 1 / 90)) {
+    const fleet = Object.values(state.aircraft).filter((a) => a.status === 'active');
+    if (fleet.length) {
+      const ac = pick(r, fleet);
+      const c = state.companies[ac.companyId];
+      const m = MODELS[ac.modelId];
+      const days = randInt(r, 2, 5);
+      ac.status = 'maintenance';
+      ac.statusUntilTick = tick + days * 24;
+      ac.condition = Math.max(0, ac.condition - 12);
+      if (c) {
+        book(c, 'maintenance', -cents(m.priceM * 4000 * e.maintenanceCostIndex * e.inflationIndex * 100));
+        c.reputation.safety = clamp(c.reputation.safety - 1, 0, 100);
+        if (!c.isAI) pushNews(state, { category: 'warning', headline: `Bird strike damages ${ac.registration}`, body: `The ${m.name} needs engine inspections and is out of service for ${days} days.`, companyId: c.id, private: true });
+      }
+    }
+  }
+  // Air traffic control strike in one country
+  if (chance(r, 1 / 250)) {
+    const code = weightedAirport(state, relevance);
+    const country = AIRPORTS[code].country;
+    const days = randInt(r, 1, 2);
+    for (const a of AIRPORT_LIST) if (a.country === country) state.airports[a.code].strikeUntil = Math.max(state.airports[a.code].strikeUntil, tick + days * 24);
+    addEvent(state, 'atc_strike', days, { country }, `Air traffic controllers strike in ${country}`, `Expect heavy delays and cancellations at all ${country} airports for ${days} day(s).`, 'airport');
+  }
+  // Regional business boom
+  if (chance(r, 1 / 400)) {
+    const reg = pick(r, REGION_IDS);
+    e.regionDemand[reg] *= 1.08;
+    pushNews(state, { category: 'economy', headline: `Investment boom in ${REGIONS[reg].name}`, body: 'New projects and trade deals lift travel demand across the region for the coming months.' });
+  }
+  // Annual industry awards
+  if (day > 0 && day % 365 === 330) {
+    const ranked = Object.values(state.companies).filter((c) => c.status === 'active' && c.stats.totalPax > 50_000);
+    if (ranked.length >= 2) {
+      const best = [...ranked].sort((a, b) => b.satisfaction - a.satisfaction || a.id.localeCompare(b.id))[0];
+      best.awareness = clamp(best.awareness + 5, 0, 100);
+      best.reputation.overall = clamp(best.reputation.overall + 2, 0, 100);
+      best.achievements.airline_of_year = best.achievements.airline_of_year ?? tick;
+      pushNews(state, { category: 'industry', headline: `${best.name} named Airline of the Year`, body: `Passengers rated ${best.name} highest for service (satisfaction ${Math.round(best.satisfaction)}). Awareness and reputation rise.`, companyId: best.id });
+      const punctual = [...ranked].sort((a, b) => b.reputation.punctuality - a.reputation.punctuality || a.id.localeCompare(b.id))[0];
+      punctual.awareness = clamp(punctual.awareness + 3, 0, 100);
+      pushNews(state, { category: 'industry', headline: `${punctual.name} wins the punctuality award`, body: `On-time rating ${Math.round(punctual.reputation.punctuality)}. Reliability pays off with travellers.`, companyId: punctual.id });
+    }
+  }
 }

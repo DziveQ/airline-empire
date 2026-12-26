@@ -19,20 +19,20 @@ export function Card({ title, actions, children, className = '', bodyClass = 'ca
 
 export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
   return (
-    <div className="card px-2 py-1 min-w-0">
-      <div className="text-xs text-ink-3 truncate">{label}</div>
-      <div className={`text-lg font-semibold tabular-nums truncate ${tone ?? 'text-ink'}`}>{value}</div>
-      {sub && <div className="text-xs text-ink-3 truncate">{sub}</div>}
+    <div className="card px-3 py-2.5 min-w-0">
+      <div className="text-xs font-medium text-ink-3 truncate">{label}</div>
+      <div className={`text-xl font-semibold tabular-nums truncate mt-0.5 ${tone ?? 'text-ink'}`}>{value}</div>
+      {sub && <div className="text-xs text-ink-4 truncate">{sub}</div>}
     </div>
   );
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-h-[29px] -mx-2 -mt-2 mb-2 px-2 py-1 bg-panel border-b border-line">
-      <div className="flex items-baseline gap-2 min-w-0">
-        <h1 className="text-base font-semibold text-ink whitespace-nowrap">{title}</h1>
-        {subtitle && <p className="text-xs text-ink-3 truncate">{subtitle}</p>}
+    <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 pb-1 mb-1">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-semibold tracking-[-0.01em] text-ink">{title}</h1>
+        {subtitle && <p className="text-sm text-ink-3 mt-0.5 max-w-[860px]">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-1">{actions}</div>}
     </div>
@@ -46,15 +46,15 @@ export function Modal({ title, onClose, children, wide }: { title: ReactNode; on
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 p-4 pt-[8vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`w-full bg-panel border border-side ${wide ? 'max-w-4xl' : 'max-w-lg'}`}>
-        <div className="flex items-center justify-between h-[26px] pl-2 bg-side text-white">
-          <h2 className="text-sm font-semibold">{title}</h2>
-          <button className="grid place-items-center h-full w-[30px] text-side-text hover:bg-bad hover:text-white cursor-default" onClick={onClose} aria-label="Close">
-            <X size={14} />
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0b1220]/45 p-4 pt-[8vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`w-full bg-panel border border-line rounded-[10px] shadow-[0_16px_48px_rgb(11_18_32/0.22)] ${wide ? 'max-w-4xl' : 'max-w-lg'}`}>
+        <div className="flex items-center justify-between h-[46px] pl-4 pr-2 border-b border-line-2">
+          <h2 className="text-base font-semibold text-ink">{title}</h2>
+          <button className="grid place-items-center h-[30px] w-[30px] rounded-[6px] text-ink-3 hover:bg-head hover:text-ink" onClick={onClose} aria-label="Close">
+            <X size={16} />
           </button>
         </div>
-        <div className="p-3">{children}</div>
+        <div className="p-4">{children}</div>
       </div>
     </div>
   );
@@ -62,12 +62,12 @@ export function Modal({ title, onClose, children, wide }: { title: ReactNode; on
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void }) {
   return (
-    <div className="flex flex-wrap items-end gap-px border-b border-line mb-2">
+    <div className="flex flex-wrap items-end gap-4 border-b border-line mb-3">
       {tabs.map((t) => (
         <button
           key={t.id}
           onClick={() => onChange(t.id)}
-          className={`h-[24px] px-3 text-sm border border-line -mb-px cursor-default ${value === t.id ? 'bg-panel border-b-panel text-ink font-semibold border-t-2 border-t-accent' : 'bg-head text-ink-2 hover:bg-[#f0f0ee]'}`}
+          className={`h-[34px] px-0.5 text-sm font-medium border-b-2 -mb-px cursor-pointer transition-colors ${value === t.id ? 'border-accent text-ink' : 'border-transparent text-ink-3 hover:text-ink hover:border-line-3'}`}
         >
           {t.label}
         </button>
@@ -79,8 +79,8 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: 
 export function Bar2({ value, max = 1, tone = 'bg-accent', className = '' }: { value: number; max?: number; tone?: string; className?: string }) {
   const w = Math.max(0, Math.min(100, (value / (max || 1)) * 100));
   return (
-    <div className={`h-[7px] w-full bg-field border border-line overflow-hidden ${className}`}>
-      <div className={`h-full ${tone}`} style={{ width: `${w}%` }} />
+    <div className={`h-[6px] w-full bg-line-2 rounded-full overflow-hidden ${className}`}>
+      <div className={`h-full rounded-full ${tone}`} style={{ width: `${w}%` }} />
     </div>
   );
 }
@@ -103,7 +103,7 @@ export function Badge({ children, tone = 'slate' }: { children: ReactNode; tone?
     red: 'bg-bad-bg text-bad',
     amber: 'bg-warn-bg text-warn',
     blue: 'bg-sel text-accent',
-    violet: 'bg-violet-100 text-violet-800',
+    violet: 'bg-[#efe9fb] text-[#5b3fa0]',
   }[tone];
   return <span className={`pill ${t}`}>{children}</span>;
 }
@@ -156,7 +156,7 @@ export function ConfirmButton({ children, onConfirm, className = 'btn-danger btn
 
 export function KV({ k, v }: { k: ReactNode; v: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 h-[21px] border-b border-line-2 last:border-0 text-sm">
+    <div className="flex items-center justify-between gap-3 min-h-[27px] border-b border-line-2 last:border-0 text-sm">
       <span className="text-ink-3">{k}</span>
       <span className="text-ink tabular-nums text-right">{v}</span>
     </div>
@@ -165,10 +165,10 @@ export function KV({ k, v }: { k: ReactNode; v: ReactNode }) {
 
 // ------------------------------------------------------------------ Charts
 
-export const CHART_COLORS = ['#2c5d93', '#3a7d3d', '#b07d12', '#a33b6b', '#6a4fa0', '#b02a20', '#2a8580', '#c0611c', '#6f757c', '#8e4a9e', '#6b8a1f', '#4f86c0'];
+export const CHART_COLORS = ['#2160c4', '#1b8a5a', '#c98a12', '#b8457a', '#6a52b8', '#c0392b', '#178a8a', '#d0681e', '#6b7685', '#8e4a9e', '#6b8a1f', '#4f86c0'];
 
-const axis = { stroke: '#5f646a', fontSize: 10, tickLine: false, axisLine: { stroke: '#bcbcb7' } } as const;
-const tooltipStyle = { contentStyle: { background: '#ffffff', border: '1px solid #949490', borderRadius: 0, fontSize: 11, padding: '3px 6px' }, labelStyle: { color: '#1e2023', fontWeight: 600 } } as const;
+const axis = { stroke: '#5c6776', fontSize: 11, tickLine: false, axisLine: { stroke: '#dce0e6' } } as const;
+const tooltipStyle = { contentStyle: { background: '#ffffff', border: '1px solid #dce0e6', borderRadius: 6, fontSize: 12, padding: '6px 9px', boxShadow: '0 4px 14px rgb(16 24 40 / 0.08)' }, labelStyle: { color: '#131922', fontWeight: 600 } } as const;
 
 type Series = { key: string; label: string; color?: string };
 
@@ -184,7 +184,7 @@ export function MoneyArea({ data, series, height = 220, xKey = 'label', stacked 
             </linearGradient>
           ))}
         </defs>
-        <CartesianGrid stroke="#dcdcd8" vertical={false} />
+        <CartesianGrid stroke="#ebeef2" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={30} />
         <YAxis {...axis} width={62} tickFormatter={(v) => money(v)} />
         <Tooltip {...tooltipStyle} formatter={(v) => money(Number(v))} />
@@ -200,7 +200,7 @@ export function NumberLine({ data, series, height = 220, xKey = 'label', format 
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="#dcdcd8" vertical={false} />
+        <CartesianGrid stroke="#ebeef2" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={30} />
         <YAxis {...axis} width={56} tickFormatter={(v) => format(Number(v))} />
         <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} />
@@ -217,10 +217,10 @@ export function SimpleBars({ data, series, height = 220, xKey = 'label', format 
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="#dcdcd8" vertical={false} />
+        <CartesianGrid stroke="#ebeef2" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={10} />
         <YAxis {...axis} width={62} tickFormatter={(v) => format(Number(v))} />
-        <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} cursor={{ fill: '#e9e9e6' }} />
+        <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} cursor={{ fill: '#f2f6fc' }} />
         {series.map((s, i) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color ?? CHART_COLORS[i]} radius={0} stackId={stacked ? '1' : undefined} isAnimationActive={false} />
         ))}

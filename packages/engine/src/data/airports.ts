@@ -1,4 +1,5 @@
 import { COUNTRIES, type RegionId } from './countries';
+import { EXTRA_AIRPORT_ROWS } from './airports2';
 
 /**
  * Static airport data (real-world inspired). Dynamic state (congestion,
@@ -467,7 +468,7 @@ function weatherRiskFor(lat: number, lon: number): number {
   return Math.min(0.6, risk);
 }
 
-export const AIRPORT_LIST: AirportStatic[] = ROWS.map((r) => {
+export const AIRPORT_LIST: AirportStatic[] = [...ROWS, ...EXTRA_AIRPORT_ROWS].map((r) => {
   const [code, name, city, country, lat, lon, runwayM, size, pop, tourism = 1, business = 1] = r;
   const c = COUNTRIES[country];
   if (!c) throw new Error(`Unknown country ${country} for ${code}`);

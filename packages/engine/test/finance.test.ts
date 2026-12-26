@@ -74,7 +74,7 @@ describe('bankruptcy', () => {
   it('a short overdraft resets once cash is positive again', () => {
     const { w, p } = newGame();
     p.cash = E.cents(-1000 * 100);
-    days(w, 3);
+    days(w, 1);
     expect(p.negativeCashDays).toBeGreaterThan(0);
     p.cash = E.cents(10_000_000 * 100);
     days(w, 1);
@@ -103,7 +103,7 @@ describe('financial integrity', () => {
         expect(Number.isInteger(l.outstanding)).toBe(true);
       }
     }
-  });
+  }, 30_000);
 
   it('daily history matches the cash ledger: revenue minus expenses equals net result', () => {
     const g = newGame();

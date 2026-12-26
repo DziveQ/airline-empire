@@ -17,6 +17,7 @@ import { cents, type Cents } from '../core/money';
 import { getModifiers, hasCapability } from './modifiers';
 import { blockMinutes, rotationTiming, timeOfDayWeight } from './schedule';
 import { aircraftAge } from './fleet';
+import { productEffects, campaignCtx } from './commercial';
 import { hashString } from '../core/rng';
 
 export type SegId = 'premium' | 'businessJ' | 'leisureJ' | 'businessY' | 'leisureY' | 'budget';
@@ -171,6 +172,11 @@ export interface CompanyCtx {
   yieldBonus: number;
   budgetAffinity: number;
   serviceQ: number;
+  ancillaryMult: number;
+  routeBonus: Record<string, number>;
+  hasRouteBonus: boolean;
+  businessBonus: number;
+  leisureBonus: number;
 }
 
 const SERVICE_Q: Record<string, number> = { ultra_low_cost: -0.45, low_cost: -0.2, standard: 0, premium: 0.25, luxury: 0.45 };
@@ -179,18 +185,25 @@ export const CABIN_Q: Record<AircraftCategory, number> = { turboprop: -0.3, regi
 
 export function companyCtx(state: WorldState, c: Company): CompanyCtx {
   const mods = getModifiers(state, c);
+  const pe = productEffects(c);
+  const cc = campaignCtx(state, c);
   return {
     company: c,
     repU: (c.reputation.overall - 50) / 50,
     awarenessU: (c.awareness - 50) / 50,
     baseQuality: (c.satisfaction - 70) / 40 + (c.reputation.punctuality - 70) / 50,
-    premiumBonus: mods.premiumDemand,
-    demandBonus: mods.demandUtility,
+    premiumBonus: mods.premiumDemand + pe.premiumUtility,
+    demandBonus: mods.demandUtility + pe.utility + cc.globalBonus,
     connBonus: mods.connectionUtility,
     loyaltyU: hasCapability(c, 'loyaltyProgram') ? 0.6 * (c.loyalty / 100) : 0.15 * (c.loyalty / 100),
     yieldBonus: mods.yieldBonus,
     budgetAffinity: BUDGET_AFFINITY[c.positioning] ?? 0,
     serviceQ: SERVICE_Q[c.positioning] ?? 0,
+    ancillaryMult: pe.ancillaryMult,
+    routeBonus: cc.routeBonus,
+    hasRouteBonus: cc.hasRouteBonus,
+    businessBonus: cc.businessBonus,
+    leisureBonus: cc.leisureBonus,
   };
 }
 
@@ -238,6 +251,16 @@ function utility(seg: Segment, o: Offering, ctx: CompanyCtx, ref: number, ideal:
   else u += ctx.loyaltyU * 0.4;
   if (seg.id === 'budget' || seg.id === 'leisureY') u += ctx.budgetAffinity * (seg.id === 'budget' ? 1 : 0.4);
   if (o.kind === 'connect') u += -0.9 + ctx.connBonus;
+  if (seg.id === 'businessJ' || seg.id === 'businessY') u += ctx.businessBonus;
+  else if (seg.id === 'leisureY' || seg.id === 'budget' || seg.id === 'leisureJ') u += ctx.leisureBonus;
+  if (ctx.hasRouteBonus) {
+    let b = 0;
+    for (const leg of o.legs) {
+      const v = ctx.routeBonus[leg.slice(0, leg.lastIndexOf(':'))];
+      if (v !== undefined && v > b) b = v;
+    }
+    u += b;
+  }
   return u;
 }
 
@@ -660,7 +683,7 @@ export function generateBookings(state: WorldState): FlightInstance[] {
       f.cargoKg = Math.round(L.local.cargo * cargoShare);
       f.cargoRevenue = cents(L.cargoRev * cargoShare * (1 + mods.cargoRevenue));
       const longF = 0.6 + 0.4 * Math.min(1, f.distanceKm / 2000);
-      f.ancillary = cents(f.pax.Y * (ANCILLARY_PER_PAX[c.positioning] ?? 5) * 100 * longF * (1 + mods.ancillary) * state.economy.inflationIndex);
+      f.ancillary = cents(f.pax.Y * (ANCILLARY_PER_PAX[c.positioning] ?? 5) * 100 * longF * (1 + mods.ancillary) * ctxAncillary(c) * state.economy.inflationIndex);
     });
     // Remember unconstrained demand for route analytics.
     state.routes[leg.routeId].demandToday += L.demand;
@@ -681,3 +704,7 @@ export function airportOf(code: string): AirportStatic {
   return AIRPORTS[code];
 }
 export { blockMinutes };
+
+function ctxAncillary(c: Company): number {
+  return productEffects(c).ancillaryMult;
+}

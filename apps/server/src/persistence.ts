@@ -4,7 +4,7 @@
  * the same transaction so they never drift from the snapshot.
  */
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { STATE_VERSION, valuation, type WorldState } from '@ae/engine';
+import { STATE_VERSION, upgradeState, valuation, type WorldState } from '@ae/engine';
 import { prisma } from './db';
 
 const KEEP_SNAPSHOTS = 3;
@@ -15,10 +15,10 @@ export function encodeState(state: WorldState): Buffer {
 
 export function decodeState(data: Uint8Array): WorldState {
   const state = JSON.parse(gunzipSync(data).toString('utf8')) as WorldState;
-  if (state.version !== STATE_VERSION) {
-    throw new Error(`Save format v${state.version} is not supported by this server (v${STATE_VERSION}).`);
+  if (!(state.version <= STATE_VERSION)) {
+    throw new Error(`Save format v${state.version} is not supported: it is newer than this server (v${STATE_VERSION}).`);
   }
-  return state;
+  return upgradeState(state);
 }
 
 export interface SaveCursor {

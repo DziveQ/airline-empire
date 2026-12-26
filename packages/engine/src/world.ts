@@ -15,8 +15,16 @@ import { PERSONALITIES, aiProfileFor, aiExpand } from './systems/ai';
 import { refreshSlots } from './systems/schedule';
 import { computeCreditRating } from './systems/finance';
 import { startDay } from './simulation';
+import { newAlliances } from './systems/commercial';
+import { emptyMissionBoard } from './systems/missions';
+import { DEFAULT_PRODUCT } from './data/commercial';
+import { dayOf } from './core/time';
 
-export const STATE_VERSION = 1;
+export const STATE_VERSION = 2;
+
+function newAirportState(): AirportState {
+  return { open: true, feeMultiplier: 1, tourismBoost: 1, fuelMultiplier: 1, closedUntil: 0, slotsUsed: 0, congestion: 0, strikeUntil: 0 };
+}
 
 export interface CreateWorldOptions {
   id: string;
@@ -29,7 +37,7 @@ export interface CreateWorldOptions {
 export function createWorld(opts: CreateWorldOptions): WorldState {
   const airports: Record<string, AirportState> = {};
   for (const a of AIRPORT_LIST) {
-    airports[a.code] = { open: true, feeMultiplier: 1, tourismBoost: 1, fuelMultiplier: 1, closedUntil: 0, slotsUsed: 0, congestion: 0, strikeUntil: 0 };
+    airports[a.code] = newAirportState();
   }
   const state: WorldState = {
     version: STATE_VERSION,
@@ -56,6 +64,7 @@ export function createWorld(opts: CreateWorldOptions): WorldState {
     news: [],
     flightsToday: [],
     marketHistory: [],
+    alliances: newAlliances(),
   };
   // A handful of small airports open later as "new airports".
   const small = AIRPORT_LIST.filter((a) => a.size <= 2);
@@ -176,4 +185,24 @@ export function populateAI(state: WorldState, homeAirport: string): void {
 export function finalizeWorld(state: WorldState): void {
   refreshSlots(state);
   startDay(state);
+}
+
+/**
+ * Bring a saved world from an older version up to the current state shape.
+ * Safe to call on current worlds (it only fills what is missing).
+ */
+export function upgradeState(state: WorldState): WorldState {
+  for (const a of AIRPORT_LIST) if (!state.airports[a.code]) state.airports[a.code] = newAirportState();
+  if (!state.alliances) state.alliances = newAlliances();
+  const day = dayOf(state.tick);
+  for (const c of Object.values(state.companies)) {
+    if (!c.product) c.product = { ...DEFAULT_PRODUCT[c.positioning] };
+    if (!c.campaigns) c.campaigns = [];
+    if (c.campaignsLaunched === undefined) c.campaignsLaunched = 0;
+    if (!c.missions) c.missions = emptyMissionBoard(day + 1);
+    if (c.allianceId === undefined) c.allianceId = null;
+    if (c.allianceCooldownDay === undefined) c.allianceCooldownDay = 0;
+  }
+  state.version = STATE_VERSION;
+  return state;
 }

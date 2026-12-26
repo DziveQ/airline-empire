@@ -14,6 +14,8 @@ import { newWorkforce, requirements, CATEGORIES, computeOps } from './workforce'
 import { leaseQuote, makeRegistration, newPrice, marketValueFor } from './fleet';
 import { referenceFares, distanceBetween } from './demand';
 import { slotUtilization } from './schedule';
+import { DEFAULT_PRODUCT } from '../data/commercial';
+import { emptyMissionBoard } from './missions';
 
 export const POSITIONING_PRICE: Record<Positioning, number> = { ultra_low_cost: 0.75, low_cost: 0.88, standard: 1, premium: 1.08, luxury: 1.18 };
 export const POSITIONING_CONFIG: Record<Positioning, ConfigPreset> = { ultra_low_cost: 'high_density', low_cost: 'high_density', standard: 'economy', premium: 'balanced', luxury: 'business' };
@@ -115,6 +117,12 @@ export function createCompany(state: WorldState, input: CreateCompanyInput): Com
     achievements: {},
     ops: { groundFactor: 1, crewCancelRate: 0, delayAdd: 0, engineeringFactor: 1, serviceBonus: 0, adminFactor: 1, marketingFactor: 1 },
     strikeUntilTick: 0,
+    product: { ...DEFAULT_PRODUCT[input.positioning] },
+    campaigns: [],
+    campaignsLaunched: 0,
+    missions: emptyMissionBoard(day + 3),
+    allianceId: null,
+    allianceCooldownDay: 0,
   };
   state.companies[c.id] = c;
   return c;

@@ -3,6 +3,7 @@ import type { RngState } from './core/rng';
 import type { CabinConfig } from './data/aircraft';
 import type { FacilityId, Capability } from './data/progression';
 import type { RegionId } from './data/countries';
+import type { CabinProduct, CampaignKind, MissionKind } from './data/commercial';
 
 export type Positioning = 'ultra_low_cost' | 'low_cost' | 'standard' | 'premium' | 'luxury';
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -151,6 +152,58 @@ export interface WorldState {
   flightsToday: FlightInstance[];
   /** Daily industry statistics for market share charts. */
   marketHistory: { day: number; shares: Record<string, number> }[];
+  alliances: Alliance[];
+}
+
+export interface Alliance {
+  id: string;
+  name: string;
+  color: string;
+  motto: string;
+  members: string[];
+  /** Member company id -> day joined. */
+  joined: Record<string, number>;
+}
+
+// ------------------------------------------------------------------ Commercial
+
+export interface Campaign {
+  id: string;
+  defId: string;
+  kind: CampaignKind;
+  /** Airport code or route id for targeted campaigns. */
+  target?: string;
+  startDay: number;
+  endDay: number;
+  costPerDay: Cents;
+}
+
+export interface Mission {
+  id: string;
+  kind: MissionKind;
+  title: string;
+  description: string;
+  target: number;
+  /** Counter value when accepted (for cumulative goals). */
+  baseline: number;
+  progress: number;
+  durationDays: number;
+  acceptedDay?: number;
+  deadlineDay?: number;
+  offerExpiresDay: number;
+  airport?: string;
+  rewardCash: Cents;
+  rewardXp: number;
+}
+
+export interface MissionBoard {
+  offers: Mission[];
+  active: Mission[];
+  /** Recent outcomes, newest last. */
+  log: { title: string; day: number; success: boolean; rewardCash: Cents }[];
+  completed: number;
+  failed: number;
+  nextRefreshDay: number;
 }
 
 // ------------------------------------------------------------------ Company
@@ -315,10 +368,17 @@ export interface Company {
   ops: OpsFactors;
   /** Labor strike in progress until tick. */
   strikeUntilTick: number;
+  product: CabinProduct;
+  campaigns: Campaign[];
+  campaignsLaunched: number;
+  missions: MissionBoard;
+  allianceId: string | null;
+  /** May not join an alliance before this day. */
+  allianceCooldownDay: number;
 }
 
 export interface OpsFactors {
-  /** Multiplier on turnaround time (>1 = slower) from ground staff coverage/skill. */
+  /** Ground staff coverage/skill (>1 = short-staffed); feeds delayAdd. */
   groundFactor: number;
   /** Fraction of flights cancelled for lack of crew. */
   crewCancelRate: number;

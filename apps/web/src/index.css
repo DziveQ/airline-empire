@@ -1,67 +1,69 @@
 @import 'tailwindcss';
 
 /*
- * Desktop enterprise theme: charcoal navigation, light grey workspace,
- * square corners, thin borders, dense 12px type. The spacing and type
- * scales are tightened here so every utility in the app gets denser.
+ * Airline Empire theme: a calm, modern operations console.
+ * Deep navy navigation, white panels on a cool grey workspace, IBM Plex type,
+ * modest radii and hairline borders. One accent color; signal colors only
+ * for status. No gradients, glass or glow.
  */
 @theme {
-  --font-sans: 'Segoe UI', Tahoma, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  --font-sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', Consolas, monospace;
 
-  --spacing: 3px;
+  --spacing: 3.5px;
 
-  --text-xs: 11px;
-  --text-xs--line-height: 15px;
-  --text-sm: 12px;
-  --text-sm--line-height: 16px;
-  --text-base: 13px;
-  --text-base--line-height: 18px;
-  --text-lg: 14px;
-  --text-lg--line-height: 19px;
-  --text-xl: 15px;
-  --text-xl--line-height: 20px;
-  --text-2xl: 16px;
-  --text-2xl--line-height: 21px;
+  --text-xs: 11.5px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12.5px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 15.5px;
+  --text-lg--line-height: 21px;
+  --text-xl: 18px;
+  --text-xl--line-height: 24px;
+  --text-2xl: 21px;
+  --text-2xl--line-height: 27px;
 
   /* Workspace */
-  --color-ws: #e4e4e1;
-  --color-panel: #f7f7f5;
+  --color-ws: #eef0f3;
+  --color-panel: #ffffff;
   --color-field: #ffffff;
-  --color-head: #e9e9e6;
-  --color-hover: #eef2f7;
-  --color-sel: #d3e0ef;
-  --color-line: #bcbcb7;
-  --color-line-2: #d9d9d5;
-  --color-line-3: #949490;
+  --color-head: #f6f7f9;
+  --color-hover: #f2f6fc;
+  --color-sel: #e4edfb;
+  --color-line: #dce0e6;
+  --color-line-2: #ebeef2;
+  --color-line-3: #b8c0cb;
 
   /* Text */
-  --color-ink: #1e2023;
-  --color-ink-2: #3b3f44;
-  --color-ink-3: #5f646a;
-  --color-ink-4: #868b91;
+  --color-ink: #131922;
+  --color-ink-2: #354050;
+  --color-ink-3: #5c6776;
+  --color-ink-4: #8b95a2;
 
   /* Navigation */
-  --color-side: #2b2d30;
-  --color-side-2: #222426;
-  --color-side-line: #3b3e42;
-  --color-side-hover: #35383c;
-  --color-side-active: #41454a;
-  --color-side-text: #c9cbce;
-  --color-side-dim: #878b90;
+  --color-side: #101926;
+  --color-side-2: #0b121c;
+  --color-side-line: #1e2a39;
+  --color-side-hover: #18232f;
+  --color-side-active: #1f2e45;
+  --color-side-text: #c2cbd7;
+  --color-side-dim: #75839a;
 
-  /* Signal colors, dark enough for light surfaces */
-  --color-accent: #2c5d93;
-  --color-accent-strong: #234b78;
-  --color-good: #2a7530;
-  --color-good-bg: #e1efe1;
-  --color-good-line: #9cc69f;
-  --color-bad: #ac2a20;
-  --color-bad-bg: #f6e0de;
-  --color-bad-line: #d9a39e;
-  --color-warn: #926000;
-  --color-warn-bg: #f7edd4;
-  --color-warn-line: #d7bd80;
+  /* Accent and signals */
+  --color-accent: #2160c4;
+  --color-accent-strong: #184d9f;
+  --color-gold: #d4a843;
+  --color-good: #1b7a45;
+  --color-good-bg: #e5f3eb;
+  --color-good-line: #a7d5b9;
+  --color-bad: #bf3528;
+  --color-bad-bg: #fbe9e6;
+  --color-bad-line: #eeb3ab;
+  --color-warn: #9a5f05;
+  --color-warn-bg: #fdf2da;
+  --color-warn-line: #ebcd88;
 }
 
 html,
@@ -71,112 +73,131 @@ body,
 }
 
 body {
-  @apply bg-ws text-ink text-sm;
+  @apply bg-ws text-ink text-sm antialiased;
   font-feature-settings: 'tnum' 1;
 }
 
+::selection {
+  background: var(--color-sel);
+}
+
 ::-webkit-scrollbar {
-  width: 14px;
-  height: 14px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c4c4bf;
-  border: 3px solid #ececea;
+  background: #c6cdd7;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #a9a9a4;
+  background-color: #a9b2bf;
 }
-::-webkit-scrollbar-track {
-  background: #ececea;
-  border-left: 1px solid #d9d9d5;
-}
+::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {
-  background: #ececea;
-}
-.side-scroll::-webkit-scrollbar-track {
-  background: var(--color-side);
-  border-left-color: var(--color-side-line);
+  background: transparent;
 }
 .side-scroll::-webkit-scrollbar-thumb {
-  background: #4a4e53;
-  border-color: var(--color-side);
+  background-color: #2b3a4d;
 }
 
 @layer components {
-  /* Panel with a title strip. */
+  /* Panel */
   .card {
-    @apply bg-panel border border-line;
+    @apply bg-panel border border-line rounded-[8px];
+    box-shadow: 0 1px 2px rgb(16 24 40 / 0.04);
   }
   .card-h {
-    @apply flex items-center justify-between gap-3 h-[25px] px-2 bg-head border-b border-line text-xs font-semibold text-ink-2;
+    @apply flex items-center justify-between gap-3 min-h-[36px] px-3 border-b border-line-2 text-sm font-semibold text-ink;
   }
   .card-b {
-    @apply p-2;
+    @apply p-3;
   }
 
-  /* Buttons: flat, square, bordered. */
+  /* Inner tile inside a card */
+  .tile {
+    @apply rounded-[6px] border border-line-2 bg-head p-2.5;
+  }
+
+  /* Buttons */
   .btn,
   .btn-primary,
   .btn-ghost,
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-1 h-[23px] px-2.5 text-sm border border-transparent cursor-pointer select-none whitespace-nowrap disabled:opacity-45 disabled:cursor-default;
+    @apply inline-flex items-center justify-center gap-1.5 h-[28px] px-3 rounded-[6px] text-sm font-medium border cursor-pointer select-none whitespace-nowrap transition-colors duration-100 disabled:opacity-45 disabled:cursor-default;
+  }
+  .btn,
+  .btn-ghost {
+    @apply bg-panel border-line text-ink-2 hover:bg-head hover:border-line-3 active:bg-line-2;
   }
   .btn-primary {
-    @apply bg-accent border-accent-strong text-white hover:bg-accent-strong active:bg-[#1c3d62];
-  }
-  .btn-ghost {
-    @apply bg-[#f3f3f1] border-line-3/70 text-ink hover:bg-[#e8e8e5] active:bg-[#dcdcd8];
+    @apply bg-accent border-accent text-white hover:bg-accent-strong hover:border-accent-strong active:bg-[#123d80];
   }
   .btn-danger {
-    @apply bg-[#f3f3f1] border-bad-line text-bad hover:bg-bad-bg active:bg-[#efcfcb];
+    @apply bg-panel border-bad-line text-bad hover:bg-bad-bg;
   }
   .btn-sm {
-    @apply h-[20px] px-1.5 text-xs;
+    @apply h-[24px] px-2 text-xs rounded-[5px];
   }
   .btn:focus-visible,
   .btn-primary:focus-visible,
   .btn-ghost:focus-visible,
-  .btn-danger:focus-visible {
-    outline: 1px dotted var(--color-ink);
-    outline-offset: -4px;
+  .btn-danger:focus-visible,
+  .opt:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+    outline-offset: 1px;
   }
 
   .input {
-    @apply w-full h-[23px] bg-field border border-line-3/70 px-1.5 text-sm text-ink placeholder:text-ink-4 outline-none focus:border-accent;
+    @apply w-full h-[28px] bg-field border border-line-3/80 rounded-[6px] px-2 text-sm text-ink placeholder:text-ink-4 outline-none transition-shadow;
+  }
+  .input:focus {
+    @apply border-accent;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent);
   }
   select.input {
     @apply pr-1;
   }
   .label {
-    @apply block text-xs text-ink-3 mb-0.5;
+    @apply block text-xs font-medium text-ink-3 mb-1;
   }
 
-  /* Data grid. */
+  /* Selectable option row */
+  .opt {
+    @apply block w-full text-left px-2.5 py-1.5 rounded-[6px] border border-line bg-panel cursor-pointer transition-colors hover:border-line-3;
+  }
+  .opt-on {
+    @apply border-accent bg-sel/60;
+    box-shadow: inset 0 0 0 1px var(--color-accent);
+  }
+
+  /* Data grid */
   .tbl {
     @apply w-full text-sm border-collapse;
   }
   .tbl th {
-    @apply text-left text-xs font-semibold text-ink-2 h-[22px] px-2 py-0 bg-head border-b border-line border-r border-r-line-2 last:border-r-0 sticky top-0 z-10 whitespace-nowrap;
+    @apply text-left text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3 h-[30px] px-3 py-0 bg-head border-b border-line sticky top-0 z-10 whitespace-nowrap;
   }
   .tbl td {
-    @apply h-[22px] px-2 py-0.5 border-b border-line-2 whitespace-nowrap;
+    @apply h-[30px] px-3 py-1 border-b border-line-2 whitespace-nowrap;
   }
-  .tbl tbody tr:nth-child(even) {
-    @apply bg-[#f0f0ed];
+  .tbl tbody tr:last-child td {
+    @apply border-b-0;
   }
   .tbl tbody tr {
     @apply hover:bg-hover;
   }
   .tbl tbody tr.clickable {
-    @apply cursor-default;
+    @apply cursor-pointer;
   }
   .num {
     @apply text-right tabular-nums;
   }
 
-  /* Small square status tag. */
+  /* Status tag */
   .pill {
-    @apply inline-flex items-center gap-1 h-[17px] px-1 text-xs leading-none whitespace-nowrap border border-black/10;
+    @apply inline-flex items-center gap-1 h-[20px] px-1.5 rounded-[4px] text-[11px] font-medium leading-none whitespace-nowrap;
   }
   .muted {
     @apply text-ink-3;

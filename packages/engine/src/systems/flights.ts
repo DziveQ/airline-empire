@@ -12,6 +12,8 @@ import { clamp } from '../core/util';
 import { book } from './ledger';
 import { getModifiers } from './modifiers';
 import { aircraftAge } from './fleet';
+import { productEffects, isPartnerBase } from './commercial';
+import { ALLIANCE_RULES } from '../data/commercial';
 import { CABIN_Q } from './demand';
 
 export const MAINT_COST_FACTOR = 0.4;
@@ -77,11 +79,12 @@ export function flightCosts(
   const ownBase = c.bases[from];
   const gh = ownBase?.facilities.groundHandling ?? 0;
   const cargoFac = ownBase?.facilities.cargo ?? 0;
-  const handlingBase = (200 + 4 * paxTotal) * (1 - mods.groundCost) * (1 - 0.03 * gh) * (ownBase ? 0.85 : 1);
+  const partnerF = !ownBase && isPartnerBase(state, c, from) ? 1 - ALLIANCE_RULES.partnerHandling : 1;
+  const handlingBase = (200 + 4 * paxTotal) * (1 - mods.groundCost) * (1 - 0.03 * gh) * (ownBase ? 0.85 : partnerF);
   const cargoHandling = cargoKg * 0.08 * (1 - mods.cargoCost) * (1 - 0.04 * cargoFac);
   const handling = cents((handlingBase + cargoHandling) * infl * 100);
   const dk = distanceKm / 1000;
-  const pos = CATERING_POS[c.positioning] ?? 1;
+  const pos = (CATERING_POS[c.positioning] ?? 1) * productEffects(c).cateringMult;
   const catering = cents((pax.Y * (2 + dk * 3) + pax.J * (15 + dk * 12) + pax.F * (40 + dk * 25)) * pos * infl * 100);
   const hangar = c.bases[from]?.facilities.maintenance ?? 0;
   const maintenance = cents(
@@ -244,7 +247,7 @@ function executeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIns
   const lounge = c.bases[f.from]?.facilities.lounge ?? 0;
   const premiumShare = paxTotal > 0 ? (f.pax.F + f.pax.J) / paxTotal : 0;
   const sat = clamp(
-    72 + (SERVICE_SAT[c.positioning] ?? 0) + CABIN_Q[m.category] * 15 - age * 0.35 + mods.satisfaction + c.ops.serviceBonus +
+    72 + (SERVICE_SAT[c.positioning] ?? 0) + CABIN_Q[m.category] * 15 - age * 0.35 + mods.satisfaction + c.ops.serviceBonus + productEffects(c).sat +
       premiumShare * lounge * 2 - (f.delayMin > 0 ? Math.min(25, f.delayMin / 8) : 0) - (ac.condition < 50 ? (50 - ac.condition) * 0.2 : 0),
     0,
     100,

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
 import { money, num, pct } from '../../format';
+import { Aircraft3D } from '../Aircraft3D';
 import { Card, PageHeader, Spinner, Tabs, Modal, Field, Badge, KV, NumberLine, Stat } from '../../ui';
 
 type NewModel = ViewData['market']['newAircraft'][number];
@@ -138,6 +139,7 @@ export function Market() {
 function AcquireModal({ target, bases, onClose }: { target: { kind: 'new'; m: NewModel } | { kind: 'used'; l: Used }; bases: string[]; onClose: () => void }) {
   const cmd = useCommand();
   const fin = useView('finance');
+  const livery = useGameState().data?.header.color ?? '#2160c4';
   const isNew = target.kind === 'new';
   const freighter = isNew ? target.m.freighter : target.l.category === 'freighter';
   const [mode, setMode] = useState<'cash' | 'loan' | 'lease' | 'financeLease'>('lease');
@@ -174,9 +176,13 @@ function AcquireModal({ target, bases, onClose }: { target: { kind: 'new'; m: Ne
   return (
     <Modal title={`Acquire ${isNew ? target.m.name : `${target.l.model} (${target.l.ageYears.toFixed(1)} yrs)`}`} onClose={onClose}>
       <div className="space-y-2">
+        <Aircraft3D
+          color={livery}
+          shape={isNew ? { category: target.m.category, freighter: target.m.freighter, size: target.m.freighter ? target.m.cargoKg / 1000 : target.m.seatUnits, name: target.m.name } : { category: target.l.category, freighter: target.l.category === 'freighter', size: target.l.category === 'freighter' ? target.l.cargoKg / 1000 : target.l.seatUnits, name: target.l.model }}
+        />
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
           {options.map(([id, label]) => (
-            <button key={id} onClick={() => setMode(id)} className={`border px-2 py-2 text-xs font-medium cursor-pointer ${mode === id ? 'border-accent bg-sel text-accent' : 'border-line text-ink-2 hover:border-line-3'}`}>
+            <button key={id} onClick={() => setMode(id)} className={`opt text-center text-xs font-medium ${mode === id ? 'opt-on text-accent' : 'text-ink-2'}`}>
               {label}
             </button>
           ))}

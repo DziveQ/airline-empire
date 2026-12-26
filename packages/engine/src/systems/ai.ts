@@ -76,7 +76,7 @@ function dailyBurn(c: Company): number {
 
 function candidateModels(state: WorldState, c: Company, dist: number): AircraftModel[] {
   const ai = c.ai!;
-  return Object.values(MODELS).filter((m) => {
+  const ok = Object.values(MODELS).filter((m) => {
     if (!ai.categories.includes(m.category)) return false;
     if (!m.inProduction) return false;
     if (m.rangeKm < dist * 1.03) return false;
@@ -84,6 +84,17 @@ function candidateModels(state: WorldState, c: Company, dist: number): AircraftM
     if (m.category === 'jumbo') return false;
     return true;
   });
+  // Keep the most efficient model per size class so the estimator runs a
+  // bounded number of times however large the catalog grows.
+  const best = new Map<string, { m: AircraftModel; cost: number }>();
+  for (const m of ok) {
+    const cap = m.freighter ? m.cargoKg / 100 : m.seatUnits;
+    const key = `${m.freighter ? 'f' : 'p'}${Math.round(Math.log2(Math.max(8, cap)) * 2)}`;
+    const cost = (m.fuelKgPerKm * 1.2 + m.maintPerHour / 1500 + m.priceM / 60) / cap / m.reliability;
+    const cur = best.get(key);
+    if (!cur || cost < cur.cost) best.set(key, { m, cost });
+  }
+  return ok.filter((m) => [...best.values()].some((b) => b.m === m));
 }
 
 interface Plan {

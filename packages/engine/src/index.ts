@@ -8,7 +8,7 @@ export { MODELS, AIRCRAFT_MODELS, CONFIG_PRESETS, presetConfig, configUnits, tot
 export { TECHS, TECH_BY_ID, SKILLS, SKILL_BY_ID, UPGRADES, UPGRADE_BY_ID, FACILITIES, CAPABILITY_LABELS, facilityCost, skillCost, type FacilityId, type ModifierKey, type Capability } from './data/progression';
 export { executeCommand, type Command, type CommandResult } from './commands';
 export { advance, step } from './simulation';
-export { createWorld, addHumanCompany, populateAI, finalizeWorld, STATE_VERSION, type CreateWorldOptions, type NewCompanyOptions } from './world';
+export { createWorld, addHumanCompany, populateAI, finalizeWorld, upgradeState, STATE_VERSION, type CreateWorldOptions, type NewCompanyOptions } from './world';
 export { STARTING_PACKAGES, POSITIONING_LABEL, type StartingPackage } from './systems/company';
 export { estimateRoute } from './systems/estimate';
 export { getModifiers, getCapabilities } from './systems/modifiers';

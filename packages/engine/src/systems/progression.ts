@@ -3,7 +3,7 @@
  * achievements.
  */
 import type { Company, WorldState } from '../types';
-import { TECH_BY_ID, SKILL_BY_ID, UPGRADE_BY_ID, skillCost } from '../data/progression';
+import { TECH_BY_ID, SKILL_BY_ID, UPGRADE_BY_ID, skillCost, TECHS } from '../data/progression';
 import { AIRPORTS } from '../data/airports';
 import { MODELS } from '../data/aircraft';
 import { cents } from '../core/money';
@@ -189,6 +189,11 @@ interface AchCtx {
   margin30: number;
   revenue30: number;
   widebodies: number;
+  jumbos: number;
+  freighters: number;
+  maxRouteKm: number;
+  resorts: number;
+  polar: boolean;
 }
 
 export const ACHIEVEMENTS: AchievementDef[] = [
@@ -217,6 +222,35 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'research_10', name: 'Innovator', description: 'Complete 10 research projects.', xp: 800, check: (_s, c) => c.research.completed.length >= 10 },
   { id: 'rating_a', name: 'Investment Grade', description: 'Achieve an A credit rating or better.', xp: 600, check: (_s, c) => ['A', 'AA', 'AAA'].includes(c.creditRating) },
   { id: 'debt_free', name: 'Debt Free', description: 'Operate 10+ aircraft with no outstanding loans.', xp: 700, check: (s, c, x) => x.fleet >= 10 && !Object.values(s.loans).some((l) => l.companyId === c.id) },
+  { id: 'fleet_200', name: 'Global Giant', description: 'Operate 200 aircraft.', xp: 7000, check: (_s, _c, x) => x.fleet >= 200 },
+  { id: 'routes_200', name: 'Worldwide Web', description: 'Operate 200 routes.', xp: 6000, check: (_s, _c, x) => x.routes >= 200 },
+  { id: 'pax_50m', name: 'Fifty Million', description: 'Transport 50 million passengers.', xp: 10000, check: (_s, c) => c.stats.totalPax >= 5e7 },
+  { id: 'flights_10k', name: 'Frequent Flyer', description: 'Operate 10,000 flights.', xp: 800, check: (_s, c) => c.stats.totalFlights >= 1e4 },
+  { id: 'flights_100k', name: 'Always Airborne', description: 'Operate 100,000 flights.', xp: 4000, check: (_s, c) => c.stats.totalFlights >= 1e5 },
+  { id: 'cargo_10kt', name: 'Cargo Baron', description: 'Carry 10,000 tonnes of cargo.', xp: 1500, check: (_s, c) => c.stats.totalCargoKg >= 1e7 },
+  { id: 'cargo_100kt', name: 'Air Freight Titan', description: 'Carry 100,000 tonnes of cargo.', xp: 5000, check: (_s, c) => c.stats.totalCargoKg >= 1e8 },
+  { id: 'research_25', name: 'Visionary', description: 'Complete 25 research projects.', xp: 2500, check: (_s, c) => c.research.completed.length >= 25 },
+  { id: 'research_all', name: 'Technology Leader', description: 'Complete every research project.', xp: 10000, check: (_s, c) => c.research.completed.length >= TECHS.length },
+  { id: 'intl_25', name: 'Ambassador', description: 'Serve 25 countries.', xp: 1800, check: (_s, _c, x) => x.countries >= 25 },
+  { id: 'intl_50', name: 'World Citizen', description: 'Serve 50 countries.', xp: 5000, check: (_s, _c, x) => x.countries >= 50 },
+  { id: 'bases_6', name: 'Many Homes', description: 'Operate 6 bases.', xp: 1500, check: (_s, _c, x) => x.bases >= 6 },
+  { id: 'jumbo', name: 'Queen of the Skies', description: 'Operate a four-engine jumbo.', xp: 1200, check: (_s, _c, x) => x.jumbos >= 1 },
+  { id: 'freighter', name: 'Freight Dog', description: 'Operate a dedicated freighter.', xp: 400, check: (_s, _c, x) => x.freighters >= 1 },
+  { id: 'ultra_long', name: 'Ultra Long Haul', description: 'Operate a route longer than 13,000 km.', xp: 1500, check: (_s, _c, x) => x.maxRouteKm >= 13000 },
+  { id: 'resorts_10', name: 'Island Hopper', description: 'Serve 10 resort destinations.', xp: 900, check: (_s, _c, x) => x.resorts >= 10 },
+  { id: 'polar', name: 'Polar Explorer', description: 'Serve an airport inside the polar circles.', xp: 500, check: (_s, _c, x) => x.polar },
+  { id: 'otp_90', name: 'Clockwork', description: 'Punctuality rating of 90 after 1,000 flights.', xp: 1200, check: (_s, c) => c.stats.totalFlights >= 1000 && c.reputation.punctuality >= 90 },
+  { id: 'sat_85', name: 'Five-Star Service', description: 'Satisfaction of 85 after 100,000 passengers.', xp: 1500, check: (_s, c) => c.stats.totalPax >= 1e5 && c.satisfaction >= 85 },
+  { id: 'awareness_80', name: 'Household Name', description: 'Reach 80% brand awareness.', xp: 1200, check: (_s, c) => c.awareness >= 80 },
+  { id: 'level_10', name: 'Seasoned Operator', description: 'Reach company level 10.', xp: 0, check: (_s, c) => c.level >= 10 },
+  { id: 'level_25', name: 'Aviation Legend', description: 'Reach company level 25.', xp: 0, check: (_s, c) => c.level >= 25 },
+  { id: 'missions_5', name: 'Reliable Partner', description: 'Complete 5 missions.', xp: 600, check: (_s, c) => c.missions.completed >= 5 },
+  { id: 'missions_25', name: 'Mission Specialist', description: 'Complete 25 missions.', xp: 3000, check: (_s, c) => c.missions.completed >= 25 },
+  { id: 'alliance', name: 'Better Together', description: 'Join an airline alliance.', xp: 700, check: (_s, c) => c.allianceId !== null },
+  { id: 'campaigns_10', name: 'Brand Builder', description: 'Launch 10 marketing campaigns.', xp: 600, check: (_s, c) => c.campaignsLaunched >= 10 },
+  { id: 'airline_of_year', name: 'Airline of the Year', description: 'Win the annual Airline of the Year award.', xp: 0, check: () => false },
+  { id: 'rating_aaa', name: 'Triple A', description: 'Achieve a AAA credit rating.', xp: 2000, check: (_s, c) => c.creditRating === 'AAA' },
+  { id: 'valuation_10b', name: 'Decacorn', description: 'Reach a company valuation of $10 billion.', xp: 8000, check: (_s, c) => (c.history[c.history.length - 1]?.valuation ?? 0) >= 1e12 },
   { id: 'valuation_1b', name: 'Unicorn', description: 'Reach a company valuation of $1 billion.', xp: 2500, check: (_s, c) => (c.history[c.history.length - 1]?.valuation ?? 0) >= 1e11 },
 ];
 
@@ -225,10 +259,17 @@ function achievementsDaily(state: WorldState, c: Company): void {
   const routes = Object.values(state.routes).filter((r) => r.companyId === c.id);
   const countries = new Set<string>();
   const regions = new Set<string>();
+  const resorts = new Set<string>();
+  let polar = false;
+  let maxRouteKm = 0;
   for (const r of routes) {
+    maxRouteKm = Math.max(maxRouteKm, r.distanceKm);
     for (const code of [r.origin, r.destination]) {
-      countries.add(AIRPORTS[code].country);
-      regions.add(AIRPORTS[code].region);
+      const a = AIRPORTS[code];
+      countries.add(a.country);
+      regions.add(a.region);
+      if (a.tourism >= 1.8) resorts.add(code);
+      if (Math.abs(a.lat) >= 66.5) polar = true;
     }
   }
   const t = trailing(c, 30);
@@ -242,6 +283,11 @@ function achievementsDaily(state: WorldState, c: Company): void {
     margin30: t.revenue > 0 ? t.operating / t.revenue : 0,
     revenue30: t.revenue,
     widebodies: ac.filter((a) => ['widebody', 'jumbo'].includes(MODELS[a.modelId].category)).length,
+    jumbos: ac.filter((a) => MODELS[a.modelId].category === 'jumbo').length,
+    freighters: ac.filter((a) => MODELS[a.modelId].freighter).length,
+    maxRouteKm,
+    resorts: resorts.size,
+    polar,
   };
   for (const a of ACHIEVEMENTS) {
     if (c.achievements[a.id] !== undefined) continue;

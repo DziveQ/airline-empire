@@ -8,14 +8,6 @@ import { toast } from './toast';
 
 const TOKEN_KEY = 'ae.token';
 
-/**
- * Static build (GitHub Pages): no server. The game runs in a Web Worker in
- * this browser and saves to IndexedDB; see local/worker.ts.
- */
-export const STATIC = import.meta.env.VITE_STATIC === '1';
-// The static build has one implicit local player, so it is always signed in.
-if (STATIC && !localStorage.getItem(TOKEN_KEY)) localStorage.setItem(TOKEN_KEY, 'local');
-
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
     super(message);
@@ -32,12 +24,6 @@ export function setToken(token: string | null): void {
 }
 
 export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
-  if (STATIC) {
-    const { localRequest } = await import('./local/client');
-    const r = await localRequest(opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'), path, opts.body);
-    if (r.status !== 200) throw new ApiError((r.data as { error?: string })?.error ?? `Request failed (${r.status})`, r.status);
-    return r.data as T;
-  }
   const token = getToken();
   const res = await fetch(`/api${path}`, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
@@ -75,6 +61,9 @@ export type ViewData = {
   news: ReturnType<Views['news']>;
   statistics: ReturnType<Views['statistics']>;
   header: ReturnType<Views['companyHeader']>;
+  commercial: ReturnType<Views['commercial']>;
+  missions: ReturnType<Views['missions']>;
+  alliances: ReturnType<Views['alliances']>;
 };
 export type ViewName = keyof ViewData;
 export type Clock = ReturnType<Views['clock']>;
@@ -198,20 +187,6 @@ export function useWorldEvents(worldId: string): void {
         }
       }
     };
-    if (STATIC) {
-      let off: (() => void) | null = null;
-      let cancelled = false;
-      void import('./local/client').then(({ localEvents }) => {
-        if (cancelled) return;
-        off = localEvents(worldId, (e) => onEvent(e as ServerEvent));
-        invalidateGame(qc, worldId);
-      });
-      return () => {
-        cancelled = true;
-        if (pendingDay) clearTimeout(pendingDay);
-        off?.();
-      };
-    }
     const token = getToken();
     let es: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;

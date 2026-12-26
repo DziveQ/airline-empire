@@ -54,4 +54,14 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('skill.learn'), skillId: id }),
   z.object({ type: z.literal('upgrade.buy'), upgradeId: id }),
   z.object({ type: z.literal('cargo.accept'), contractId: id }),
+  z.object({
+    type: z.literal('product.set'),
+    product: z.object({ catering: int(0, 3), ife: int(0, 3), wifi: int(0, 2), seats: int(0, 2), baggage: int(0, 2), amenities: int(0, 2) }).partial(),
+  }),
+  z.object({ type: z.literal('marketing.launch'), campaignId: id, target: id.optional() }),
+  z.object({ type: z.literal('marketing.cancel'), id }),
+  z.object({ type: z.literal('mission.accept'), missionId: id }),
+  z.object({ type: z.literal('mission.abandon'), missionId: id }),
+  z.object({ type: z.literal('alliance.join'), allianceId: id }),
+  z.object({ type: z.literal('alliance.leave') }),
 ]);

@@ -119,7 +119,7 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
   const r = (base: number) => base / Math.sqrt(t.k);
 
   return (
-    <div className={`relative w-full ${height} overflow-hidden bg-[#cfdbe5] border border-line select-none`}>
+    <div className={`relative w-full ${height} overflow-hidden rounded-[8px] bg-[#cfdbe5] border border-line select-none`}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
