@@ -64,6 +64,7 @@ export type ViewData = {
   commercial: ReturnType<Views['commercial']>;
   missions: ReturnType<Views['missions']>;
   alliances: ReturnType<Views['alliances']>;
+  operations: ReturnType<Views['operations']>;
 };
 export type ViewName = keyof ViewData;
 export type Clock = ReturnType<Views['clock']>;
@@ -98,7 +99,7 @@ export function useGame(): GameCtx {
 }
 
 /** Views that change every simulated hour (live flights). */
-const HOURLY: ViewName[] = ['map', 'dashboard', 'header'];
+const HOURLY: ViewName[] = ['map', 'dashboard', 'header', 'operations', 'fleet'];
 
 export function useView<K extends ViewName>(name: K, arg?: string | number, enabled = true) {
   const { worldId } = useGame();

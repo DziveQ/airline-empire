@@ -1,12 +1,13 @@
 /**
  * Read models for the UI. Pure functions of the world state; money in cents.
  */
-import type { Company, WorldState, CabinClass, Route } from './types';
+import type { Company, WorldState, CabinClass, Route, FlightInstance, LedgerCategory } from './types';
+import { REVENUE_CATEGORIES } from './types';
 import { AIRPORTS, AIRPORT_LIST } from './data/airports';
 import { COUNTRIES, REGIONS } from './data/countries';
 import { MODELS, AIRCRAFT_MODELS, totalSeats } from './data/aircraft';
 import { TECHS, SKILLS, UPGRADES, FACILITIES, CAPABILITY_LABELS, facilityCost, skillCost, type FacilityId } from './data/progression';
-import { dayOf, formatDate, toDate, MINUTES_PER_WEEK, monthLabel } from './core/time';
+import { dayOf, hourOf, formatDate, toDate, MINUTES_PER_WEEK, monthLabel } from './core/time';
 import { cents } from './core/money';
 import { getModifiers, getCapabilities } from './systems/modifiers';
 import { balanceSheet, valuation, loanOffer, trailing, operatingProfitOf } from './systems/finance';
@@ -46,9 +47,57 @@ function sumDays(c: Company, days: number) {
   };
 }
 
+export type AlertLevel = 'critical' | 'warning' | 'info';
+export interface Alert {
+  level: AlertLevel;
+  text: string;
+  section: string;
+  param?: string;
+}
+
+/** Operational alerts for a company, most severe first. */
+export function companyAlerts(state: WorldState, c: Company): Alert[] {
+  const out: Alert[] = [];
+  const fleetList = Object.values(state.aircraft).filter((a) => a.companyId === c.id);
+  if (c.cash < 0) out.push({ level: 'critical', text: `Overdrawn for ${c.negativeCashDays} day(s): bankruptcy risk`, section: 'finance' });
+  else {
+    const h = c.history.slice(-14);
+    const avgExp = h.length ? h.reduce((s, x) => s + x.expenses, 0) / h.length : 0;
+    if (avgExp > 0 && c.cash < avgExp * 10) out.push({ level: 'warning', text: `Low cash reserves: about ${Math.max(0, Math.floor(c.cash / avgExp))} days of expenses`, section: 'finance' });
+  }
+  const req = requirements(state, c);
+  for (const k of CATEGORIES) {
+    const w = c.workforce[k];
+    const pending = w.pipeline.reduce((s2, p) => s2 + p.count, 0);
+    if (w.headcount + pending < req[k]) out.push({ level: 'critical', text: `Understaffed: ${CATEGORY_INFO[k].label} ${w.headcount}/${req[k]}`, section: 'employees' });
+  }
+  if (c.todayStats.cancelled > 0) out.push({ level: 'warning', text: `${c.todayStats.cancelled} flight(s) cancelled today`, section: 'operations' });
+  const idle = fleetList.filter((a) => a.rotations.length === 0 && a.status === 'active');
+  if (idle.length) out.push({ level: 'warning', text: `${idle.length} aircraft without a schedule`, section: 'fleet' });
+  const worn = fleetList.filter((a) => a.status === 'active' && (a.condition < 55 || cCheckDue(state, a)));
+  if (worn.length) out.push({ level: 'warning', text: `${worn.length} aircraft need maintenance (low condition or C-check due)`, section: 'fleet' });
+  const losing = Object.values(state.routes).filter((r) => r.companyId === c.id && r.history.length >= 7 && r.history.slice(-7).reduce((s, x) => s + x.revenue - x.cost, 0) < 0);
+  if (losing.length) out.push({ level: 'warning', text: `${losing.length} route(s) lost money in the last 7 days`, section: 'routes' });
+  const day = dayOf(state.tick);
+  const ending = fleetList.filter((a) => a.lease && a.lease.endDay - day <= 90 && a.lease.endDay >= day);
+  if (ending.length) out.push({ level: 'info', text: `${ending.length} aircraft lease(s) end within 90 days`, section: 'finance' });
+  for (const b of Object.keys(c.bases)) {
+    const u = slotUtilization(state, b);
+    if (u > 0.9) out.push({ level: 'warning', text: `${b} slots ${Math.round(u * 100)}% used: little room to grow`, section: 'hubs' });
+  }
+  if (c.history.length >= 7 && c.satisfaction < 60) out.push({ level: 'warning', text: `Passenger satisfaction is low (${Math.round(c.satisfaction)})`, section: 'experience' });
+  const rank = { critical: 0, warning: 1, info: 2 } as const;
+  return out.sort((a, b) => rank[a.level] - rank[b.level]);
+}
+
 export function companyHeader(state: WorldState, cid: string) {
   const c = co(state, cid);
+  const last = c.history[c.history.length - 1];
+  const alerts = companyAlerts(state, c);
   return {
+    activeFlights: state.flightsToday.filter((f) => f.companyId === c.id && f.status === 'airborne').length,
+    yesterdayProfit: last ? last.revenue - last.expenses : null,
+    alerts,
     id: c.id,
     name: c.name,
     code: c.code,
@@ -125,13 +174,141 @@ export function dashboard(state: WorldState, cid: string) {
     history,
     share,
     day,
+    alerts: companyAlerts(state, c),
+    ops: opsSummary(state, c),
+    newsFeed: state.news.filter((n) => !n.private || n.companyId === c.id).slice(-10).reverse().map((n) => ({ ...n, date: formatDate(n.tick, state.startYear), own: n.companyId === c.id })),
+    destinations: new Set(routes.flatMap((r) => [r.origin, r.destination])).size,
+    hqCity: AIRPORTS[Object.keys(c.bases)[0]]?.city ?? '',
+    market: marketPosition(state, c),
+    lfHistory: c.history.slice(-120).map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), loadFactor: h.ask > 0 ? (h.rpk / h.ask) * 100 : 0, fleet: h.fleet, pax: h.pax })),
+    expenses30: expenseBreakdown(c, 30),
+  };
+}
+
+function expenseBreakdown(c: Company, days: number) {
+  const acc: Partial<Record<LedgerCategory, number>> = {};
+  for (const h of c.history.slice(-days)) {
+    for (const [k, v] of Object.entries(h.byCategory) as [LedgerCategory, number][]) {
+      if (REVENUE_CATEGORIES.includes(k) || k === 'assetSales') continue;
+      acc[k] = (acc[k] ?? 0) - (v ?? 0);
+    }
+  }
+  return Object.entries(acc)
+    .filter(([, v]) => (v ?? 0) > 0)
+    .map(([k, v]) => ({ id: k, value: v as number }))
+    .sort((a, b) => b.value - a.value);
+}
+
+function marketPosition(state: WorldState, c: Company) {
+  const last = state.marketHistory[state.marketHistory.length - 1];
+  const active = Object.values(state.companies).filter((x) => x.status === 'active');
+  if (!last) return { rank: null as number | null, of: active.length, share: 0 };
+  const ranked = active.map((x) => ({ id: x.id, share: last.shares[x.id] ?? 0 })).sort((a, b) => b.share - a.share);
+  return { rank: ranked.findIndex((x) => x.id === c.id) + 1 || null, of: ranked.length, share: last.shares[c.id] ?? 0 };
+}
+
+// ------------------------------------------------------------------ Flight operations
+
+const hhmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(Math.floor(min % 60)).padStart(2, '0')}`;
+
+function flightNumber(code: string, f: FlightInstance): string {
+  let h = 0;
+  for (const ch of f.routeId + f.from) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `${code} ${100 + (h % 900)}`;
+}
+
+function flightRow(state: WorldState, c: Company, f: FlightInstance) {
+  const a = state.aircraft[f.aircraftId];
+  const dep = hourOf(f.depTick) * 60;
+  const dur = Math.max(1, f.arrTick - f.depTick);
+  return {
+    id: f.id,
+    flightNo: flightNumber(c.code, f),
+    routeId: f.routeId,
+    aircraftId: f.aircraftId,
+    registration: a?.registration ?? '',
+    model: a ? MODELS[a.modelId].name : '',
+    from: f.from,
+    to: f.to,
+    fromCity: AIRPORTS[f.from]?.city ?? f.from,
+    toCity: AIRPORTS[f.to]?.city ?? f.to,
+    std: hhmm(dep),
+    etd: hhmm(dep + f.delayMin),
+    sta: hhmm(dep + f.blockMin),
+    eta: hhmm(dep + f.blockMin + f.delayMin),
+    depTick: f.depTick,
+    arrTick: f.arrTick,
+    status: f.status,
+    delayMin: f.delayMin,
+    seats: f.seats.F + f.seats.J + f.seats.Y,
+    pax: f.pax.F + f.pax.J + f.pax.Y,
+    cargoKg: f.cargoKg,
+    distanceKm: f.distanceKm,
+    progress: f.status === 'airborne' ? Math.min(1, (state.tick - f.depTick + 0.5) / dur) : f.status === 'landed' ? 1 : 0,
+  };
+}
+
+function opsSummary(state: WorldState, c: Company) {
+  const mine = state.flightsToday.filter((f) => f.companyId === c.id);
+  const fleetList = Object.values(state.aircraft).filter((a) => a.companyId === c.id);
+  const airborneIds = new Set(mine.filter((f) => f.status === 'airborne').map((f) => f.aircraftId));
+  const rows = mine.map((f) => flightRow(state, c, f));
+  return {
+    aircraft: {
+      airborne: airborneIds.size,
+      ground: fleetList.filter((a) => a.status === 'active' && !airborneIds.has(a.id)).length,
+      maintenance: fleetList.filter((a) => a.status === 'maintenance' || a.status === 'refit' || a.status === 'grounded').length,
+      delivering: fleetList.filter((a) => a.status === 'delivering').length,
+    },
+    today: {
+      total: mine.length,
+      scheduled: mine.filter((f) => f.status === 'scheduled').length,
+      airborne: mine.filter((f) => f.status === 'airborne').length,
+      landed: mine.filter((f) => f.status === 'landed').length,
+      delayed: mine.filter((f) => f.delayMin > 0 && f.status !== 'cancelled').length,
+      cancelled: mine.filter((f) => f.status === 'cancelled').length,
+    },
+    departures: rows.filter((f) => f.status === 'scheduled' || f.status === 'delayed').sort((a, b) => a.depTick - b.depTick).slice(0, 8),
+    arrivals: rows.filter((f) => f.status === 'airborne').sort((a, b) => a.arrTick - b.arrTick).slice(0, 8),
+  };
+}
+
+export function operations(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const rows = state.flightsToday
+    .filter((f) => f.companyId === c.id)
+    .map((f) => flightRow(state, c, f))
+    .sort((a, b) => a.depTick - b.depTick || a.flightNo.localeCompare(b.flightNo));
+  const s = c.stats;
+  return {
+    clock: clock(state),
+    summary: opsSummary(state, c),
+    flights: rows,
+    onTimeRate: s.onTime + s.delayed > 0 ? s.onTime / (s.onTime + s.delayed) : 1,
+    todayDelayed: c.todayStats.delayed,
+    todayCancelled: c.todayStats.cancelled,
+    bases: Object.keys(c.bases),
   };
 }
 
 // ------------------------------------------------------------------ Fleet
 
+function aircraftLocations(state: WorldState, cid: string) {
+  const loc = new Map<string, { state: 'air' | 'ground'; at: string; from?: string; to?: string; progress?: number }>();
+  const flights = [...state.flightsToday].filter((f) => f.companyId === cid).sort((a, b) => a.depTick - b.depTick);
+  for (const f of flights) {
+    if (f.status === 'airborne') {
+      const dur = Math.max(1, f.arrTick - f.depTick);
+      loc.set(f.aircraftId, { state: 'air', at: f.to, from: f.from, to: f.to, progress: Math.min(1, (state.tick - f.depTick + 0.5) / dur) });
+    } else if (f.status === 'landed' && loc.get(f.aircraftId)?.state !== 'air') loc.set(f.aircraftId, { state: 'ground', at: f.to });
+    else if (!loc.has(f.aircraftId)) loc.set(f.aircraftId, { state: 'ground', at: f.from });
+  }
+  return loc;
+}
+
 export function fleet(state: WorldState, cid: string) {
   const c = co(state, cid);
+  const locs = aircraftLocations(state, c.id);
   return Object.values(state.aircraft)
     .filter((a) => a.companyId === c.id)
     .map((a) => {
@@ -168,6 +345,13 @@ export function fleet(state: WorldState, cid: string) {
         bookValue: a.bookValue,
         cCheckDue: cCheckDue(state, a),
         hoursSinceC: a.hoursSinceC,
+        manufacturer: m.manufacturer,
+        family: m.family,
+        rangeKm: m.rangeKm,
+        speedKmh: m.speedKmh,
+        fuelKgPerKm: m.fuelKgPerKm,
+        freighter: m.freighter,
+        location: locs.get(a.id) ?? { state: 'ground' as const, at: a.base },
       };
     })
     .sort((x, y) => x.registration.localeCompare(y.registration));
@@ -271,6 +455,14 @@ export function routeDetail(state: WorldState, cid: string, id: string) {
     competitors: competitors.map((x) => ({ ...x, isYou: x.companyId === c.id })),
     history: r.history.map((h) => ({ ...h, label: formatDate(h.day * 24, state.startYear, false), loadFactor: h.seats > 0 ? h.pax / h.seats : 0, profit: h.revenue - h.cost })),
     assigned,
+    costs30: (() => {
+      const h = r.history.slice(-30);
+      const sum = (k: 'fuel' | 'fees' | 'service' | 'maint') => h.reduce((s, x) => s + (x[k] ?? 0), 0);
+      const total = h.reduce((s, x) => s + x.cost, 0);
+      const fuel = sum('fuel'), fees = sum('fees'), service = sum('service'), maint = sum('maint');
+      return { fuel, fees, service, maint, other: Math.max(0, total - fuel - fees - service - maint), total, revenue: h.reduce((s, x) => s + x.revenue, 0), days: h.length };
+    })(),
+    blockMin: Math.round((r.distanceKm / (assigned[0] ? MODELS[state.aircraft[assigned[0].id].modelId].speedKmh : 820)) * 60 + 30),
   };
 }
 
@@ -359,18 +551,19 @@ export function airportDetail(state: WorldState, cid: string, code: string) {
 }
 
 export function mapData(state: WorldState, cid: string) {
+  const airborneRoutes = new Set(state.flightsToday.filter((f) => f.status === 'airborne').map((f) => f.routeId));
   const routesOut = Object.values(state.routes).map((r) => {
     const c = state.companies[r.companyId];
     const h = r.history.slice(-7);
     const profit = h.reduce((s, x) => s + x.revenue - x.cost, 0);
     const seats = h.reduce((s, x) => s + x.seats, 0);
-    return { id: r.id, companyId: c.id, color: c.color, own: c.id === cid, origin: r.origin, destination: r.destination, profit7: c.id === cid ? profit : null, loadFactor: c.id === cid && seats ? h.reduce((s, x) => s + x.pax, 0) / seats : null };
+    return { id: r.id, companyId: c.id, companyName: c.name, companyCode: c.code, color: c.color, own: c.id === cid, origin: r.origin, destination: r.destination, distanceKm: r.distanceKm, profit7: c.id === cid ? profit : null, loadFactor: c.id === cid && seats ? h.reduce((s, x) => s + x.pax, 0) / seats : null, active: airborneRoutes.has(r.id) };
   });
   const flights = state.flightsToday
     .filter((f) => f.status === 'airborne')
     .map((f) => {
       const dur = Math.max(1, f.arrTick - f.depTick);
-      return { id: f.id, own: f.companyId === cid, color: state.companies[f.companyId]?.color ?? '#888', from: f.from, to: f.to, progress: Math.min(1, (state.tick - f.depTick + 0.5) / dur) };
+      return { id: f.id, routeId: f.routeId, own: f.companyId === cid, color: state.companies[f.companyId]?.color ?? '#888', from: f.from, to: f.to, progress: Math.min(1, (state.tick - f.depTick + 0.5) / dur) };
     });
   const bases = Object.values(state.companies).filter((c) => c.status === 'active').flatMap((c) => Object.values(c.bases).map((b) => ({ airport: b.airport, companyId: c.id, color: c.color, isHub: b.isHub, own: c.id === cid })));
   return { routes: routesOut, flights, bases };

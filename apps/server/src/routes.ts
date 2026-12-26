@@ -96,6 +96,7 @@ const VIEWS: Record<string, { fn: ViewFn; arg?: 'id' | 'limit' }> = {
   commercial: { fn: views.commercial as ViewFn },
   missions: { fn: views.missions as ViewFn },
   alliances: { fn: views.alliances as ViewFn },
+  operations: { fn: views.operations as ViewFn },
 };
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {

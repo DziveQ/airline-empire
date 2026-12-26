@@ -25,45 +25,57 @@
   --text-2xl: 21px;
   --text-2xl--line-height: 27px;
 
-  /* Workspace */
-  --color-ws: #eef0f3;
-  --color-panel: #ffffff;
+  /* Workspace: warm white surfaces on a light stone background */
+  --color-ws: #efeee9;
+  --color-panel: #fdfdfb;
   --color-field: #ffffff;
-  --color-head: #f6f7f9;
-  --color-hover: #f2f6fc;
-  --color-sel: #e4edfb;
-  --color-line: #dce0e6;
-  --color-line-2: #ebeef2;
-  --color-line-3: #b8c0cb;
+  --color-head: #f6f5f1;
+  --color-hover: #f1f4f8;
+  --color-sel: #e3ecf7;
+  --color-line: #dcd9d1;
+  --color-line-2: #e9e7e1;
+  --color-line-3: #b9b5ab;
 
   /* Text */
-  --color-ink: #131922;
-  --color-ink-2: #354050;
-  --color-ink-3: #5c6776;
-  --color-ink-4: #8b95a2;
+  --color-ink: #121820;
+  --color-ink-2: #333c48;
+  --color-ink-3: #5d6672;
+  --color-ink-4: #8a919b;
 
-  /* Navigation */
-  --color-side: #101926;
-  --color-side-2: #0b121c;
-  --color-side-line: #1e2a39;
-  --color-side-hover: #18232f;
-  --color-side-active: #1f2e45;
-  --color-side-text: #c2cbd7;
-  --color-side-dim: #75839a;
+  /* Brand: deep navy (top bar, heroes) */
+  --color-navy: #0e2643;
+  --color-navy-2: #143257;
+  --color-navy-line: #23426b;
+  --color-navy-text: #c9d6e6;
+  --color-navy-dim: #8aa0bb;
 
-  /* Accent and signals */
-  --color-accent: #2160c4;
-  --color-accent-strong: #184d9f;
+  /* Navigation: dark charcoal */
+  --color-side: #16191e;
+  --color-side-2: #101215;
+  --color-side-line: #262a31;
+  --color-side-hover: #1f2329;
+  --color-side-active: #262c35;
+  --color-side-text: #c3c8cf;
+  --color-side-dim: #7b838e;
+
+  /* Interactive: muted aviation blue */
+  --color-accent: #2a66ad;
+  --color-accent-strong: #1f528f;
+  /* Flight paths and live operations */
+  --color-flight: #12a4b6;
+  --color-flight-bg: #e0f4f6;
   --color-gold: #d4a843;
-  --color-good: #1b7a45;
-  --color-good-bg: #e5f3eb;
-  --color-good-line: #a7d5b9;
-  --color-bad: #bf3528;
-  --color-bad-bg: #fbe9e6;
-  --color-bad-line: #eeb3ab;
-  --color-warn: #9a5f05;
-  --color-warn-bg: #fdf2da;
-  --color-warn-line: #ebcd88;
+
+  /* Signals */
+  --color-good: #1c7c4a;
+  --color-good-bg: #e4f2ea;
+  --color-good-line: #a6d4b8;
+  --color-bad: #c0392b;
+  --color-bad-bg: #fae8e5;
+  --color-bad-line: #edb2aa;
+  --color-warn: #a86400;
+  --color-warn-bg: #fcf0d9;
+  --color-warn-line: #e9c987;
 }
 
 html,
@@ -202,4 +214,40 @@ body {
   .muted {
     @apply text-ink-3;
   }
+
+  /* Uppercase micro-label for categories and figure captions */
+  .micro {
+    @apply text-[10.5px] font-semibold uppercase tracking-[0.07em] text-ink-4;
+  }
+  .num-lg {
+    @apply text-xl font-semibold tabular-nums tracking-[-0.01em];
+  }
+
+  /* Hero band used at the top of detail pages */
+  .hero {
+    @apply relative overflow-hidden rounded-[8px] bg-navy text-white border border-navy-line;
+  }
+
+  /* Live indicator dot */
+  .live-dot {
+    @apply inline-block h-[7px] w-[7px] rounded-full bg-flight;
+    animation: live-pulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+.fade-in {
+  animation: fade-in 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot, .fade-in { animation: none; }
 }

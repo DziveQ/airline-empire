@@ -45,7 +45,7 @@ export function weekTime(min: number): string {
 }
 
 export function tone(v: number): string {
-  return v > 0 ? 'text-good' : v < 0 ? 'text-bad' : 'text-slate-300';
+  return v > 0 ? 'text-good' : v < 0 ? 'text-bad' : 'text-ink-3';
 }
 
 export const CATEGORY_LABEL: Record<string, string> = {

@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { ArrowLeft, ShoppingCart, Trash2, Wrench } from 'lucide-react';
-import { useCommand, useGame, useView, type ViewData } from '../../api';
+import { useMemo, useState } from 'react';
+import { ArrowLeft, ShoppingCart, Trash2, Wrench, LayoutGrid, List } from 'lucide-react';
+import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
+import { AircraftArt } from '../../art/AircraftArt';
 import { money, num, pct, tone, weekTime, minutesToClock } from '../../format';
-import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, Badge, Bar2, SimpleBars } from '../../ui';
+import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, Badge, Bar2, SimpleBars, Meter, C } from '../../ui';
 import type { SectionProps } from '../Shell';
 
 export function Fleet({ param }: SectionProps) {
@@ -11,44 +12,224 @@ export function Fleet({ param }: SectionProps) {
 }
 
 const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'blue' | 'slate'> = { active: 'green', maintenance: 'amber', grounded: 'red', delivering: 'blue', refit: 'amber' };
+const STATUS_LABEL: Record<string, string> = { active: 'In service', maintenance: 'Maintenance', grounded: 'Grounded', delivering: 'Delivering', refit: 'Refit' };
+
+type Ac = ViewData['fleet'][number];
+type SortKey = 'registration' | 'profit' | 'age' | 'condition' | 'utilization';
+
+function useLivery() {
+  const h = useGameState().data?.header;
+  return { color: h?.color ?? '#2a66ad', code: h?.code ?? '', name: h?.name ?? '' };
+}
+
+function LocationLine({ a }: { a: Ac }) {
+  const l = a.location;
+  if (a.status === 'delivering') return <span className="text-accent">Awaiting delivery{a.statusUntil ? ` · ${a.statusUntil}` : ''}</span>;
+  if (a.status !== 'active') return <span className="text-warn">{STATUS_LABEL[a.status]} at {a.base}{a.statusUntil ? ` until ${a.statusUntil}` : ''}</span>;
+  if (l.state === 'air')
+    return (
+      <span className="text-flight inline-flex items-center gap-1.5">
+        <span className="live-dot" /> {l.from} → {l.to} · {pct(l.progress ?? 0)}
+      </span>
+    );
+  return <span className="text-ink-3">On ground at {l.at}</span>;
+}
+
+function AircraftCard({ a, livery, onOpen }: { a: Ac; livery: ReturnType<typeof useLivery>; onOpen: () => void }) {
+  return (
+    <button className="card text-left overflow-hidden hover:border-line-3 cursor-pointer flex flex-col fade-in" onClick={onOpen}>
+      <div className="relative bg-[#e9eef3] border-b border-line-2 px-2 pt-3 pb-1 h-[118px] flex items-end">
+        <AircraftArt category={a.category} name={a.model} freighter={a.freighter} color={livery.color} code={livery.code} airline={livery.name} registration={a.registration} className="w-full h-[96px]" />
+        <div className="absolute left-2 top-2 flex gap-1">
+          <Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status] ?? a.status}</Badge>
+          {a.cCheckDue && <Badge tone="amber">C-check due</Badge>}
+        </div>
+        <span className="absolute right-2 top-2 micro">{a.ownership === 'leased' ? `${a.leaseType} lease` : 'Owned'}</span>
+      </div>
+      <div className="p-3 space-y-2 flex-1 flex flex-col">
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-mono text-base font-semibold leading-tight">{a.registration}</div>
+            <div className="text-sm text-ink-2 truncate">
+              {a.manufacturer} {a.model}
+              {a.name ? <span className="text-ink-4"> · “{a.name}”</span> : null}
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <div className={`text-sm font-semibold tabular-nums ${tone(a.profit30)}`}>{money(a.profit30, { sign: true })}</div>
+            <div className="micro">30-day profit</div>
+          </div>
+        </div>
+        <div className="text-xs">
+          <LocationLine a={a} />
+        </div>
+        <div className="grid grid-cols-4 gap-1 text-center">
+          {[
+            [a.freighter ? `${num(a.cargoKg / 1000)} t` : num(a.seats), a.freighter ? 'Payload' : 'Seats'],
+            [`${num(a.rangeKm / 1000, 1)}k`, 'Range km'],
+            [a.fuelKgPerKm.toFixed(1), 'Fuel kg/km'],
+            [`${a.age.toFixed(1)}`, 'Age yrs'],
+          ].map(([v, k]) => (
+            <div key={k} className="tile px-1 py-1">
+              <div className="text-sm font-semibold tabular-nums">{v}</div>
+              <div className="text-[10px] text-ink-4 leading-tight">{k}</div>
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Meter label="Condition" value={a.condition} max={100} display={`${num(a.condition)}%`} />
+          <Meter label="Utilization" value={a.utilization} display={`${num(a.weeklyHours)}h/wk`} tone="bg-accent" />
+        </div>
+        <div className="mt-auto pt-1 flex flex-wrap gap-1 min-h-[20px]">
+          {a.routes.length ? (
+            a.routes.slice(0, 4).map((r) => (
+              <span key={r} className="pill bg-head border border-line-2 text-ink-2 font-mono">
+                {r}
+              </span>
+            ))
+          ) : (
+            <span className="text-xs text-warn">No routes assigned</span>
+          )}
+          {a.routes.length > 4 && <span className="pill bg-head text-ink-3">+{a.routes.length - 4}</span>}
+        </div>
+      </div>
+    </button>
+  );
+}
 
 function FleetList() {
   const { goto } = useGame();
   const { data } = useView('fleet');
+  const livery = useLivery();
   const [filter, setFilter] = useState('');
+  const [view, setView] = useState<'cards' | 'table'>(() => (localStorage.getItem('ae.fleetView') === 'table' ? 'table' : 'cards'));
+  const [maker, setMaker] = useState('all');
+  const [cat, setCat] = useState('all');
+  const [status, setStatus] = useState('all');
+  const [own, setOwn] = useState('all');
+  const [sort, setSort] = useState<SortKey>('registration');
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const r = data.filter(
+      (a) =>
+        (!filter || `${a.registration} ${a.model} ${a.base} ${a.name ?? ''} ${a.routes.join(' ')}`.toLowerCase().includes(filter.toLowerCase())) &&
+        (maker === 'all' || a.manufacturer === maker) &&
+        (cat === 'all' || a.category === cat) &&
+        (status === 'all' || (status === 'airborne' ? a.location.state === 'air' : status === 'idle' ? a.rotations === 0 && a.status === 'active' : a.status === status)) &&
+        (own === 'all' || a.ownership === own),
+    );
+    const by: Record<SortKey, (x: Ac, y: Ac) => number> = {
+      registration: (x, y) => x.registration.localeCompare(y.registration),
+      profit: (x, y) => y.profit30 - x.profit30,
+      age: (x, y) => x.age - y.age,
+      condition: (x, y) => x.condition - y.condition,
+      utilization: (x, y) => y.utilization - x.utilization,
+    };
+    return r.sort(by[sort]);
+  }, [data, filter, maker, cat, status, own, sort]);
   if (!data) return <Spinner />;
-  const rows = data.filter((a) => !filter || `${a.registration} ${a.model} ${a.base} ${a.routes.join(' ')}`.toLowerCase().includes(filter.toLowerCase()));
   const value = data.reduce((s, a) => s + a.value, 0);
   const avgAge = data.length ? data.reduce((s, a) => s + a.age, 0) / data.length : 0;
-  const idle = data.filter((a) => a.rotations === 0 && a.status !== 'delivering').length;
+  const idle = data.filter((a) => a.rotations === 0 && a.status === 'active').length;
+  const airborne = data.filter((a) => a.location.state === 'air').length;
+  const avgUtil = data.length ? data.reduce((s, a) => s + a.utilization, 0) / data.length : 0;
+  const makers = [...new Set(data.map((a) => a.manufacturer))].sort();
+  const cats = [...new Set(data.map((a) => a.category))].sort();
+  const pickView = (v: 'cards' | 'table') => {
+    setView(v);
+    localStorage.setItem('ae.fleetView', v);
+  };
   return (
     <div className="space-y-2">
       <PageHeader
         title="Fleet"
-        subtitle="Click an aircraft to manage its schedule, cabin, maintenance and ownership."
+        subtitle="Every aircraft with its livery, position, condition and earnings. Open one to manage its schedule, cabin, maintenance and ownership."
         actions={
-          <button className="btn-primary" onClick={() => goto('market')}>
-            <ShoppingCart size={16} /> Acquire aircraft
-          </button>
+          <>
+            <div className="flex items-center gap-0.5 p-[3px] rounded-[7px] bg-panel border border-line">
+              {(['cards', 'table'] as const).map((v) => (
+                <button key={v} onClick={() => pickView(v)} className={`h-[24px] px-2.5 rounded-[5px] text-xs font-medium cursor-pointer inline-flex items-center gap-1 ${view === v ? 'bg-sel text-accent' : 'text-ink-3 hover:text-ink'}`}>
+                  {v === 'cards' ? <LayoutGrid size={12} /> : <List size={12} />} {v === 'cards' ? 'Cards' : 'Table'}
+                </button>
+              ))}
+            </div>
+            <button className="btn-primary" onClick={() => goto('market')}>
+              <ShoppingCart size={15} /> Acquire aircraft
+            </button>
+          </>
         }
       />
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
         <Stat label="Aircraft" value={data.length} sub={`${data.filter((a) => a.ownership === 'owned').length} owned · ${data.filter((a) => a.ownership === 'leased').length} leased`} />
+        <Stat label="Airborne now" value={<span className="text-flight">{airborne}</span>} sub={`${data.filter((a) => a.status === 'maintenance').length} in maintenance`} />
         <Stat label="Fleet market value" value={money(value)} />
         <Stat label="Average age" value={`${avgAge.toFixed(1)} yrs`} />
+        <Stat label="Average utilization" value={pct(avgUtil)} sub="of the week airborne or turning" />
         <Stat label="Idle aircraft" value={idle} tone={idle ? 'text-warn' : undefined} sub="no schedule" />
       </div>
-      <Card bodyClass="overflow-x-auto" title={`${rows.length} aircraft`} actions={<input className="input w-56" placeholder="Filter..." value={filter} onChange={(e) => setFilter(e.target.value)} />}>
-        {data.length === 0 ? (
+      <div className="card px-3 py-2 flex flex-wrap items-center gap-2">
+        <input className="input w-56" placeholder="Search registration, type, route..." value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <select className="input w-auto" value={maker} onChange={(e) => setMaker(e.target.value)} aria-label="Manufacturer">
+          <option value="all">All manufacturers</option>
+          {makers.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+        <select className="input w-auto capitalize" value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Category">
+          <option value="all">All categories</option>
+          {cats.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <select className="input w-auto" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+          <option value="all">Any status</option>
+          <option value="airborne">Airborne now</option>
+          <option value="active">In service</option>
+          <option value="idle">Idle (no schedule)</option>
+          <option value="maintenance">Maintenance</option>
+          <option value="delivering">Delivering</option>
+        </select>
+        <select className="input w-auto" value={own} onChange={(e) => setOwn(e.target.value)} aria-label="Ownership">
+          <option value="all">Owned and leased</option>
+          <option value="owned">Owned</option>
+          <option value="leased">Leased</option>
+        </select>
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-ink-3">
+          Sort
+          <select className="input w-auto" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+            <option value="registration">Registration</option>
+            <option value="profit">30-day profit</option>
+            <option value="utilization">Utilization</option>
+            <option value="condition">Condition (worst first)</option>
+            <option value="age">Age (newest first)</option>
+          </select>
+        </label>
+      </div>
+      {data.length === 0 ? (
+        <Card>
           <Empty>No aircraft. Visit the Market to buy or lease your first aircraft.</Empty>
-        ) : (
+        </Card>
+      ) : rows.length === 0 ? (
+        <Card>
+          <Empty>No aircraft match these filters.</Empty>
+        </Card>
+      ) : view === 'cards' ? (
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {rows.map((a) => (
+            <AircraftCard key={a.id} a={a} livery={livery} onOpen={() => goto('fleet', a.id)} />
+          ))}
+        </div>
+      ) : (
+        <Card bodyClass="overflow-x-auto" title={`${rows.length} aircraft`}>
           <table className="tbl">
             <thead>
               <tr>
                 <th>Registration</th>
                 <th>Type</th>
                 <th>Status</th>
-                <th>Base</th>
+                <th>Position</th>
                 <th>Ownership</th>
                 <th className="num">Seats</th>
                 <th className="num">Age</th>
@@ -64,10 +245,12 @@ function FleetList() {
                   <td className="font-mono font-semibold">{a.registration}</td>
                   <td>{a.model}</td>
                   <td>
-                    <Badge tone={STATUS_TONE[a.status]}>{a.status}</Badge>
+                    <Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status] ?? a.status}</Badge>
                     {a.cCheckDue && <span className="ml-1"><Badge tone="amber">C-check due</Badge></span>}
                   </td>
-                  <td className="font-mono">{a.base}</td>
+                  <td className="text-xs">
+                    <LocationLine a={a} />
+                  </td>
                   <td className="muted">{a.ownership === 'leased' ? `${a.leaseType} lease` : 'owned'}</td>
                   <td className="num">{a.seats || `${num(a.cargoKg / 1000)} t`}</td>
                   <td className="num">{a.age.toFixed(1)}</td>
@@ -86,9 +269,66 @@ function FleetList() {
               ))}
             </tbody>
           </table>
-        )}
-      </Card>
+        </Card>
+      )}
     </div>
+  );
+}
+
+function AircraftHero({ a, onBack }: { a: ViewData['aircraft']; onBack: () => void }) {
+  const livery = useLivery();
+  return (
+    <section className="hero">
+      <div className="grid lg:grid-cols-[1fr_1.15fr] items-stretch">
+        <div className="p-4 lg:p-5 flex flex-col">
+          <button className="self-start inline-flex items-center gap-1 text-xs text-navy-dim hover:text-white cursor-pointer mb-2" onClick={onBack}>
+            <ArrowLeft size={13} /> Fleet
+          </button>
+          <div className="micro text-navy-dim">
+            {a.manufacturer} · {a.category}
+          </div>
+          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+            <span className="font-mono">{a.registration}</span>
+            {a.name ? <span className="text-navy-text font-normal"> “{a.name}”</span> : null}
+          </h1>
+          <div className="text-sm text-navy-text">
+            {a.model} · based at {a.base} · {a.ownership === 'leased' ? `${a.leaseType} lease` : 'owned'}
+          </div>
+          <div className="mt-2 text-sm">
+            {a.location.state === 'air' ? (
+              <span className="text-[#4fd6e5] inline-flex items-center gap-1.5">
+                <span className="live-dot" /> Airborne {a.location.from} → {a.location.to} ({pct(a.location.progress ?? 0)})
+              </span>
+            ) : (
+              <span className="text-navy-text">
+                {STATUS_LABEL[a.status] ?? a.status}
+                {a.status === 'active' ? ` · on ground at ${a.location.at}` : a.statusUntil ? ` until ${a.statusUntil}` : ''}
+              </span>
+            )}
+          </div>
+          <div className="mt-auto pt-4 grid grid-cols-3 gap-px rounded-[6px] overflow-hidden bg-navy-line border border-navy-line">
+            {[
+              [a.freighter ? 'Payload' : 'Seats', a.freighter ? `${num(a.cargoKg / 1000)} t` : `${a.seats}`],
+              ['Range', `${num(a.rangeKm)} km`],
+              ['Cruise', `${num(a.speedKmh)} km/h`],
+            ].map(([k, v]) => (
+              <div key={k} className="bg-navy-2 px-3 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-navy-dim">{k}</div>
+                <div className="text-base font-semibold tabular-nums">{v}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="relative min-h-[200px] bg-navy-2 border-t lg:border-t-0 lg:border-l border-navy-line flex items-end px-4 pb-3">
+          <svg className="absolute inset-0 w-full h-full" preserveAspectRatio="none" viewBox="0 0 500 220" aria-hidden>
+            <rect x={0} y={150} width={500} height={70} fill="#10294a" />
+            <line x1={0} y1={150} x2={500} y2={150} stroke="#2a4a74" />
+            <line x1={30} y1={190} x2={470} y2={190} stroke="#e8c45a" strokeOpacity={0.3} strokeWidth={2} strokeDasharray="18 12" />
+          </svg>
+          <AircraftArt category={a.category} name={a.model} freighter={a.freighter} color={livery.color} code={livery.code} airline={livery.name} registration={a.registration} toScale={false} className="relative w-full h-auto max-h-[210px]" />
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -101,15 +341,7 @@ function AircraftDetail({ id }: { id: string }) {
   const perf = a.perf.map((p) => ({ label: `D${p.day}`, revenue: p.revenue, cost: p.cost }));
   return (
     <div className="space-y-2">
-      <PageHeader
-        title={`${a.registration}${a.name ? ` "${a.name}"` : ''}`}
-        subtitle={`${a.manufacturer} ${a.model} · based at ${a.base} · ${a.ownership === 'leased' ? `${a.leaseType} lease` : 'owned'}`}
-        actions={
-          <button className="btn-ghost" onClick={() => goto('fleet')}>
-            <ArrowLeft size={16} /> Fleet
-          </button>
-        }
-      />
+      <AircraftHero a={a} onBack={() => goto('fleet')} />
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
         <Stat label="Status" value={<span className="capitalize">{a.status}</span>} sub={a.statusUntil ? `until ${a.statusUntil}` : undefined} />
         <Stat label="Condition" value={`${num(a.condition)}%`} sub={`Breakdown risk ${pct(a.breakdownRisk, 2)}/flight`} tone={a.condition > 75 ? 'text-good' : a.condition > 55 ? 'text-warn' : 'text-bad'} />
@@ -179,6 +411,13 @@ function AircraftDetail({ id }: { id: string }) {
           <KV k="Hours since A-check" v={num(a.hoursSinceA)} />
           <KV k="Hours since C-check" v={num(a.hoursSinceC)} />
           <KV k="Last C-check" v={a.lastCDay} />
+          <KV k="Fuel burn" v={`${a.fuelKgPerKm.toFixed(1)} kg/km`} />
+          {a.ownership === 'owned' && a.purchasePrice > 0 && (
+            <>
+              <KV k="Purchase price" v={money(a.purchasePrice)} />
+              <KV k="Depreciation to date" v={`${money(a.purchasePrice - a.bookValue)} (${pct(1 - a.bookValue / a.purchasePrice)})`} />
+            </>
+          )}
           {a.lease && (
             <>
               <KV k="Lease payment" v={`${money(a.lease.monthlyPayment)}/mo`} />
@@ -198,8 +437,8 @@ function AircraftDetail({ id }: { id: string }) {
               data={perf}
               format={(v) => money(v)}
               series={[
-                { key: 'revenue', label: 'Revenue', color: '#2c5d93' },
-                { key: 'cost', label: 'Flight cost', color: '#b02a20' },
+                { key: 'revenue', label: 'Revenue', color: C.revenue },
+                { key: 'cost', label: 'Flight cost', color: C.expenses },
               ]}
             />
           )}

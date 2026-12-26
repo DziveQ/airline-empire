@@ -82,13 +82,18 @@ npm run dev
 
 ### Web (`apps/web`, React 19 + Vite + Tailwind v4 + TanStack Query + Recharts + d3-geo)
 - Sign-in, world lobby and new-airline wizard with an HQ airport search.
-- Modern console-style game shell (navy grouped sidebar, white cards on a cool grey workspace, IBM Plex type, modest radii, segmented time controls, bottom status bar; theme tokens in `apps/web/src/index.css`) with all 19 sections:
-  - Overview, World Map, Missions, News, Statistics.
-  - Routes, Fleet, Airports, Hubs, Cargo.
-  - Market, Marketing & Product, Competitors, Alliances.
-  - Employees, Finance, Research, Upgrades, Company Settings.
-- Top toolbar: time controls (Space toggles pause), date, cash and reputation. Bottom status bar: simulation state and the economy ticker (fuel, phase, base rate, inflation).
-- Interactive world map: pan and zoom, great-circle routes, live aircraft positions, airport details. A "Globe" toggle shows the same data on a three.js globe (`game/Globe3D.tsx`) with lifted route arcs; drag to rotate, click an airport to select it.
+- Airline-operations console (v0.3 UI overhaul, phase 1): a charcoal sidebar with collapsible groups (state in localStorage `ae.navCollapsed`), a navy top bar, warm-white cards and IBM Plex type. Theme tokens are in `apps/web/src/index.css`. All 21 sections:
+  - General: Overview, World Map, Missions, News, Statistics.
+  - Operations: Routes, Fleet, Airports, Hubs, Cargo, Flight Operations.
+  - Commercial: Market, Marketing, Passenger Experience, Competitors, Alliances.
+  - Corporate: Employees, Finance, Research & Development, Upgrades, Company Settings.
+- Top bar: time controls (Space toggles pause), date, cash, yesterday's P/L, reputation, aircraft airborne, and an alerts popover. Alerts come from `companyAlerts()` in `views.ts` and cover overdraft, low cash, understaffing, cancellations, idle or worn aircraft, losing routes, expiring leases, full base slots and low satisfaction. Bottom status bar: simulation state and the economy ticker.
+- Overview is the airline HQ: a navy hero with logo, HQ, positioning, reputation, level, market rank and credit rating, plus the most common aircraft type in livery. Below it are 10 KPI tiles with sparklines, tabbed performance charts, an operations snapshot, an operating-expense donut, alerts and news.
+- Flight Operations (new `operations` view): departure and arrival boards in a FIDS style and a per-aircraft day timeline. Flight numbers are derived from the route for display only.
+- Interactive world map: a dark navy theme. Own routes are colored by 7-day profit, competitors are grey and planned routes are dashed. Live aircraft show their heading and flown track. Layers: competitors, all airports, live flights, congestion and demand. Clicking a route or airport opens a detail panel. The map frames your own network on load. A "Globe" toggle shows the same data on a three.js globe (`game/Globe3D.tsx`).
+- Fleet: livery cards (SVG `AircraftArt`) with live position, specs, condition and utilization. Filters cover manufacturer, category, status, ownership and search, with sorting and a table toggle. The aircraft detail page has a hero with large livery art.
+- Airport detail: a hero with a schematic aerial layout (`AirportArt`, labeled schematic), airline share bars and demand bars.
+- Route detail: a hero with a framed route map and block time, a direct-cost breakdown for the last 30 days (fuel and carbon, airport and navigation fees, maintenance, catering), and a demand-by-segment chart. The breakdown uses new optional `RouteDayStat` fields (`fuel`, `fees`, `service`, `maint`). They are empty for days before v0.3, and no save version bump was needed.
 - The acquire dialog shows a small procedural 3D model of the aircraft in the airline's color (`game/Aircraft3D.tsx`).
 - Route planner with live estimates (demand by segment, expected load factor, break-even, weekly P&L, competition). Route detail with pricing, aircraft assignment and history charts.
 - Aircraft detail with a weekly schedule strip, rotations, specs and every fleet action.
@@ -148,13 +153,17 @@ Verified manually in the browser this session:
 2. Multiplayer UX: join a world by invite code, a player list and a creator-only time-control indicator.
 3. Trim the snapshot: cap or compact old daily history (monthly aggregates are already kept) and per-aircraft performance arrays.
 4. Code-split the web bundle: lazy-load the map, the 3D components and the chart-heavy sections.
-5. UI polish:
+5. UI overhaul phases 2 to 4 (owner spec "Major UI/UX Overhaul & Content Expansion"):
+   - Phase 2, visual content: News as a newspaper layout, Competitor profiles with logos and network maps, Market comparison views, a Finance redesign, Employee and Cargo dashboards, R&D as a visual tree.
+   - Phase 3, gameplay: only systems that really exist in the engine. Do not add visuals that imply missing features.
+   - Phase 4, polish: motion, empty states, keyboard shortcuts.
+6. UI polish:
    - Onboarding tooltips and empty states on every section.
    - Keyboard shortcuts for the speeds.
    - Confirm dialogs for big purchases.
    - A responsive layout below 1280 px.
-6. More tests: hub connections, cargo contracts, events, research and skills, and API route tests with `fastify.inject`.
-7. A PostgreSQL deployment profile and a production build that serves the web bundle from Fastify.
+7. More tests: hub connections, cargo contracts, events, research and skills, and API route tests with `fastify.inject`.
+8. A PostgreSQL deployment profile and a production build that serves the web bundle from Fastify.
 
 ## Exact next development steps
 
@@ -167,6 +176,7 @@ Verified manually in the browser this session:
 3. Snapshot size: in `systems/finance.ts` `closeDay`, keep at most 400 daily history entries per company and 60 `perf` entries per aircraft. Check that the views still have enough data.
 4. Multiplayer: add `POST /api/worlds/:id/join` (an invite code stored on World), a join form in the lobby, and the company setup step for the joining player.
 5. Code splitting: wrap `WorldMap`, `Statistics` and `Finance` in `React.lazy` in `apps/web/src/game/Shell.tsx`.
+6. UI overhaul phase 2: start with News (newspaper layout from the existing `news` view) and Competitors (use `AirlineLogo` and a `MapCanvas` filtered to one airline). Reuse `Kpi`, `Donut`, `Meter` and the `.hero` band. Screenshot each section at 1440x900 with a seeded world before you finish.
 
 ## Switching to PostgreSQL
 

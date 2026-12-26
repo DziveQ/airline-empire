@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCommand, useView, type ViewData } from '../../api';
 import { money, num, pct } from '../../format';
-import { Badge, Bar2, Card, ConfirmButton, Empty, KV, PageHeader, Spinner, Stat, Tabs } from '../../ui';
+import { Badge, Bar2, Card, ConfirmButton, Empty, KV, PageHeader, Spinner, Stat } from '../../ui';
 
 type Data = ViewData['commercial'];
 type Product = Data['product'];
@@ -13,26 +13,34 @@ function signed(v: number, digits = 1): string {
 
 export function Marketing() {
   const { data } = useView('commercial');
-  const [tab, setTab] = useState<'product' | 'campaigns'>('product');
   if (!data) return <Spinner />;
   return (
     <div className="space-y-2">
-      <PageHeader title="Marketing & product" subtitle={`${data.positioningLabel} positioning. Effects are shown against the default product for this positioning.`} />
+      <PageHeader title="Marketing" subtitle="Campaigns raise awareness and demand on chosen routes, airports or traveller segments while they run." />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Stat label="Brand awareness" value={pct(data.awareness / 100)} sub="Share of travellers who know you" />
-        <Stat label="Satisfaction" value={num(data.satisfaction, 1)} sub="30-day passenger average" />
         <Stat label="Loyalty" value={num(data.loyalty, 1)} sub="Repeat-booking strength" />
+        <Stat label="Running campaigns" value={String(data.active.length)} sub="Up to 5 at a time" />
+        <Stat label="Campaigns launched" value={num(data.campaignsLaunched)} sub="Since the airline was founded" />
+      </div>
+      <CampaignsTab data={data} />
+    </div>
+  );
+}
+
+export function PassengerExperience() {
+  const { data } = useView('commercial');
+  if (!data) return <Spinner />;
+  return (
+    <div className="space-y-2">
+      <PageHeader title="Passenger experience" subtitle={`Onboard product for all passenger aircraft. ${data.positioningLabel} positioning: effects are shown against its default product.`} />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        <Stat label="Satisfaction" value={num(data.satisfaction, 1)} sub="30-day passenger average" tone={data.satisfaction >= 70 ? 'text-good' : data.satisfaction < 60 ? 'text-bad' : undefined} />
+        <Stat label="Loyalty" value={num(data.loyalty, 1)} sub="Repeat-booking strength" />
+        <Stat label="Brand awareness" value={pct(data.awareness / 100)} sub="Share of travellers who know you" />
         <Stat label="Product running cost" value={money(data.effects.dailyCost * 100, { sign: true })} sub={`per day vs default, ${data.paxFleet} passenger aircraft`} tone={data.effects.dailyCost > 0 ? 'text-bad' : 'text-good'} />
       </div>
-      <Tabs
-        tabs={[
-          { id: 'product', label: 'Onboard product' },
-          { id: 'campaigns', label: `Campaigns (${data.active.length})` },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
-      {tab === 'product' ? <ProductTab data={data} /> : <CampaignsTab data={data} />}
+      <ProductTab data={data} />
     </div>
   );
 }

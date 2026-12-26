@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useCommand, useGame, useView } from '../../api';
 import { money, num, pct } from '../../format';
-import { Card, PageHeader, Spinner, Empty, KV, Badge, Stat } from '../../ui';
+import { Card, PageHeader, Spinner, Empty, KV, Badge, Stat, Bar2 } from '../../ui';
+import { AirportArt } from '../../art/AirportArt';
+import { AirlineLogo } from '../../art/AirlineLogo';
 import type { SectionProps } from '../Shell';
 
 export function Airports({ param }: SectionProps) {
@@ -110,22 +112,43 @@ function AirportDetail({ code }: { code: string }) {
   if (!a) return <Spinner />;
   return (
     <div className="space-y-2">
-      <PageHeader
-        title={`${a.code} · ${a.name}`}
-        subtitle={`${a.city}, ${a.countryName}`}
-        actions={
-          <>
-            <button className="btn-ghost" onClick={() => goto('airports')}>
-              <ArrowLeft size={16} /> Airports
-            </button>
-            <button className="btn-primary" onClick={() => goto('routes', `new:${a.code}`)}>
+      <section className="hero">
+        <div className="grid lg:grid-cols-[1fr_1.2fr]">
+        <div className="relative p-4 lg:p-5 min-h-[210px] flex flex-col">
+          <button className="self-start inline-flex items-center gap-1 text-xs text-navy-dim hover:text-white cursor-pointer mb-2" onClick={() => goto('airports')}>
+            <ArrowLeft size={13} /> Airports
+          </button>
+          <div className="micro text-navy-dim">
+            {a.countryName} · {a.region}
+          </div>
+          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+            <span className="font-mono">{a.code}</span> · {a.city}
+          </h1>
+          <div className="text-sm text-navy-text">{a.name}</div>
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            <span className="pill bg-white/10 text-white">{['', 'Small', 'Medium', 'Large', 'Major', 'Mega hub'][a.size]} airport</span>
+            {a.isBase && <span className="pill bg-flight text-white">Your base</span>}
+            {!a.open && <span className="pill bg-bad text-white">Not yet open</span>}
+            {a.closed && <span className="pill bg-[#f2b54b] text-navy">Weather closure</span>}
+            {a.strike && <span className="pill bg-[#f2b54b] text-navy">Strike</span>}
+          </div>
+          <div className="mt-auto pt-3 flex flex-wrap gap-1.5">
+            <button className="btn-primary btn-sm" onClick={() => goto('routes', `new:${a.code}`)}>
               Plan route here
             </button>
-          </>
-        }
-      />
+            <button className="inline-flex items-center h-[24px] px-2 rounded-[5px] text-xs font-medium border border-navy-line text-navy-text hover:bg-white/10 cursor-pointer" onClick={() => goto('map')}>
+              Show on map
+            </button>
+          </div>
+        </div>
+        <div className="relative min-h-[210px] border-t lg:border-t-0 lg:border-l border-navy-line overflow-hidden">
+          <AirportArt code={a.code} size={a.size} runwayM={a.runwayM} dark className="absolute inset-0 w-full h-full" />
+          <div className="absolute right-2 bottom-1.5 rounded-[4px] bg-navy/80 px-1.5 py-0.5 text-[10px] text-navy-text">Schematic layout · longest runway {num(a.runwayM)} m</div>
+        </div>
+        </div>
+      </section>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
-        <Stat label="Size" value={a.size} sub={`${a.gates} gates`} />
+        <Stat label="Gates" value={a.gates} sub={`Size class ${a.size} of 5`} />
         <Stat label="Catchment" value={`${num(a.pop, 1)}M`} sub={`Tourism ${pct(a.tourism)} · Business ${pct(a.business)}`} />
         <Stat label="Runway" value={`${num(a.runwayM)} m`} />
         <Stat label="Slot utilization" value={pct(a.slotUtilization)} sub={`${num(a.slotCapacityWeek)} slots/week`} tone={a.slotUtilization > 0.9 ? 'text-bad' : undefined} />
@@ -159,18 +182,21 @@ function AirportDetail({ code }: { code: string }) {
           {a.airlines.length === 0 ? (
             <div className="text-sm text-ink-3">No simulated airline serves this airport yet.</div>
           ) : (
-            a.airlines.map((x) => (
-              <KV
-                key={x.code}
-                k={
-                  <span>
-                    <span className="inline-block h-2 w-2 mr-2" style={{ background: x.color }} />
-                    {x.name}
-                  </span>
-                }
-                v={`${x.routes} routes`}
-              />
-            ))
+            <div className="space-y-1.5">
+              {(() => {
+                const total = a.airlines.reduce((s2, x) => s2 + x.routes, 0);
+                return a.airlines.map((x) => (
+                  <div key={x.code} className="flex items-center gap-2 text-sm">
+                    <AirlineLogo code={x.code} color={x.color} size={20} />
+                    <span className="w-[42%] truncate">{x.name}</span>
+                    <div className="flex-1">
+                      <Bar2 value={x.routes} max={total} tone="bg-accent" />
+                    </div>
+                    <span className="w-16 text-right text-xs text-ink-3 tabular-nums">{x.routes} routes</span>
+                  </div>
+                ));
+              })()}
+            </div>
           )}
           <div className="mt-2">
             <div className="label">Route opening cost from your bases</div>
@@ -196,7 +222,14 @@ function AirportDetail({ code }: { code: string }) {
                     <span className="font-mono">{o.code}</span> <span className="muted">{o.city}</span>
                   </td>
                   <td className="num">{num(o.distanceKm)} km</td>
-                  <td className="num">{num(o.dailyDemand)}</td>
+                  <td className="num">
+                    <div className="flex items-center justify-end gap-2">
+                      <div className="w-14">
+                        <Bar2 value={o.dailyDemand} max={a.opportunities[0]?.dailyDemand ?? 1} tone="bg-flight" />
+                      </div>
+                      {num(o.dailyDemand)}
+                    </div>
+                  </td>
                   <td className="num">{o.competitors}</td>
                 </tr>
               ))}

@@ -3,7 +3,8 @@ import { Plus, ArrowLeft, Calculator } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { api, useCommand, useGame, useView, type ViewData } from '../../api';
 import { money, num, pct, tone } from '../../format';
-import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, NumberLine, MoneyArea, Badge } from '../../ui';
+import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, NumberLine, MoneyArea, Badge, Donut, SimpleBars, C } from '../../ui';
+import { AirlineLogo } from '../../art/AirlineLogo';
 import { MapCanvas } from '../MapCanvas';
 import type { SectionProps } from '../Shell';
 
@@ -267,7 +268,7 @@ function RoutePlanner({ initialDest }: { initialDest?: string }) {
           </div>
         </Card>
         <div className="space-y-2">
-          <MapCanvas airports={airports.data} showCompetitors={false} showAllAirports={false} selected={dest || null} onSelect={(c) => c && c !== origin && setDest(c)} highlight={ready ? [[origin, dest]] : []} height="h-[300px]" />
+          <MapCanvas airports={airports.data} showCompetitors={false} showAllAirports={false} selected={dest || null} onSelect={(c) => c && c !== origin && setDest(c)} highlight={ready ? [[origin, dest]] : []} height="h-[300px]" legend={false} fitTo={origin ? [origin] : undefined} />
           {!ready ? (
             <Card>
               <Empty>
@@ -357,25 +358,57 @@ function RoutePlanner({ initialDest }: { initialDest?: string }) {
 function RouteDetail({ id }: { id: string }) {
   const { goto } = useGame();
   const { data: r, error } = useView('route', id);
+  const airports = useView('airports');
   const cmd = useCommand();
   if (error) return <Empty>Route not found (it may have been closed).</Empty>;
   if (!r) return <Spinner />;
+  const c = r.costs30;
+  const costRows = [
+    { label: 'Fuel & carbon', value: c.fuel, color: '#c98a12' },
+    { label: 'Airport, navigation & handling', value: c.fees, color: '#2a66ad' },
+    { label: 'Maintenance', value: c.maint, color: '#6a52b8' },
+    { label: 'Catering', value: c.service, color: '#12a4b6' },
+    { label: 'Other direct', value: c.other, color: '#8a919b' },
+  ].filter((x) => x.value > 0);
+  const h = Math.floor(r.blockMin / 60);
   return (
     <div className="space-y-2">
-      <PageHeader
-        title={`${r.origin} - ${r.destination}`}
-        subtitle={`${r.originCity} to ${r.destinationCity} · ${num(r.distanceKm)} km`}
-        actions={
-          <>
-            <button className="btn-ghost" onClick={() => goto('routes')}>
-              <ArrowLeft size={16} /> Routes
+      <section className="hero">
+        <div className="grid lg:grid-cols-[1fr_1.1fr]">
+          <div className="p-4 lg:p-5 flex flex-col min-h-[220px]">
+            <button className="self-start inline-flex items-center gap-1 text-xs text-navy-dim hover:text-white cursor-pointer mb-2" onClick={() => goto('routes')}>
+              <ArrowLeft size={13} /> Routes
             </button>
-            <ConfirmButton className="btn-danger" confirmText="Close route & cancel schedules?" onConfirm={async () => (await cmd.run({ type: 'route.close', routeId: r.id })).ok && goto('routes')}>
-              Close route
-            </ConfirmButton>
-          </>
-        }
-      />
+            <div className="micro text-navy-dim">Route profile</div>
+            <h1 className="text-2xl font-semibold tracking-[-0.01em] font-mono">
+              {r.origin} <span className="text-navy-dim">⇄</span> {r.destination}
+            </h1>
+            <div className="text-sm text-navy-text">
+              {r.originCity} to {r.destinationCity}
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-px rounded-[6px] overflow-hidden bg-navy-line border border-navy-line">
+              {[
+                ['Distance', `${num(r.distanceKm)} km`],
+                ['Block time', `${h}h ${String(r.blockMin % 60).padStart(2, '0')}m`],
+                ['Weekly', `${r.weeklyFlights} round trips`],
+              ].map(([k, v]) => (
+                <div key={k} className="bg-navy-2 px-3 py-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.07em] text-navy-dim">{k}</div>
+                  <div className="text-base font-semibold tabular-nums">{v}</div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-auto pt-3 flex gap-1.5">
+              <ConfirmButton className="inline-flex items-center h-[24px] px-2 rounded-[5px] text-xs font-medium border border-[#ff8a7a]/60 text-[#ff8a7a] hover:bg-white/10 cursor-pointer" confirmText="Close route & cancel schedules?" onConfirm={async () => (await cmd.run({ type: 'route.close', routeId: r.id })).ok && goto('routes')}>
+                Close route
+              </ConfirmButton>
+            </div>
+          </div>
+          <div className="border-t lg:border-t-0 lg:border-l border-navy-line">
+            {airports.data && <MapCanvas airports={airports.data} showCompetitors={false} showAllAirports={false} highlight={[[r.origin, r.destination]]} selected={null} height="h-full min-h-[220px]" legend={false} fitTo={[r.origin, r.destination]} />}
+          </div>
+        </div>
+      </section>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
         <Stat label="Weekly round trips" value={r.weeklyFlights} sub={`${r.aircraft} aircraft`} />
         <Stat label="Load factor (7d)" value={pct(r.loadFactor)} />
@@ -384,19 +417,43 @@ function RouteDetail({ id }: { id: string }) {
         <Stat label="Flight profit (7d)" value={money(r.profit7, { sign: true })} tone={tone(r.profit7)} />
         <Stat label="Satisfaction" value={num(r.satisfaction)} sub={`${r.competitors.filter((c) => !c.isYou).length} competitor(s)`} />
       </div>
-      <div className="grid gap-2 xl:grid-cols-3">
-        <PriceEditor r={r} />
-        <AssignAircraft r={r} />
-        <Card title="Demand segments (daily, both ways)">
-          {r.segments.map((s) => (
-            <KV key={s.id} k={s.label} v={num(s.daily)} />
-          ))}
-          <KV k="Cargo market (kg/day)" v={num(r.cargoDailyKg)} />
+      <div className="grid gap-2 xl:grid-cols-[1.4fr_1fr]">
+        <Card title={`Direct costs · last ${c.days} days`}>
+          {costRows.length ? (
+            <>
+              <Donut data={costRows} height={140} centerValue={money(c.total)} centerLabel="Cost" />
+              <div className="mt-3 pt-2 border-t border-line-2 grid grid-cols-3 gap-2">
+                <div>
+                  <div className="micro">Revenue</div>
+                  <div className="text-base font-semibold tabular-nums">{money(c.revenue)}</div>
+                </div>
+                <div>
+                  <div className="micro">Direct cost</div>
+                  <div className="text-base font-semibold tabular-nums">{money(c.total)}</div>
+                </div>
+                <div>
+                  <div className="micro">Flight profit</div>
+                  <div className={`text-base font-semibold tabular-nums ${tone(c.revenue - c.total)}`}>{money(c.revenue - c.total, { sign: true })}</div>
+                </div>
+              </div>
+              <p className="text-xs text-ink-4 mt-2">Crew salaries, leases and overheads are company-wide costs and appear in Finance, not here.</p>
+            </>
+          ) : (
+            <Empty>No flights flown yet.</Empty>
+          )}
+        </Card>
+        <Card title="Demand by segment (daily, both ways)">
+          <SimpleBars data={r.segments.map((x) => ({ label: x.label, daily: Math.round(x.daily) }))} series={[{ key: 'daily', label: 'Passengers/day', color: C.pax }]} height={170} />
+          <KV k="Cargo market" v={`${num(r.cargoDailyKg)} kg/day`} />
         </Card>
       </div>
       <div className="grid gap-2 xl:grid-cols-2">
+        <PriceEditor r={r} />
+        <AssignAircraft r={r} />
+      </div>
+      <div className="grid gap-2 xl:grid-cols-2">
         <Card title="Load factor history">
-          {r.history.length < 2 ? <Empty>No flights yet.</Empty> : <NumberLine data={r.history} series={[{ key: 'loadFactor', label: 'Load factor', color: '#2c5d93' }]} format={(v) => pct(v)} />}
+          {r.history.length < 2 ? <Empty>No flights yet.</Empty> : <NumberLine data={r.history} series={[{ key: 'loadFactor', label: 'Load factor', color: C.lf }]} format={(v) => pct(v)} />}
         </Card>
         <Card title="Daily revenue & profit">
           {r.history.length < 2 ? (
@@ -405,8 +462,9 @@ function RouteDetail({ id }: { id: string }) {
             <MoneyArea
               data={r.history}
               series={[
-                { key: 'revenue', label: 'Revenue', color: '#2c5d93' },
-                { key: 'profit', label: 'Profit', color: '#3a7d3d' },
+                { key: 'revenue', label: 'Revenue', color: C.revenue },
+                { key: 'cost', label: 'Direct cost', color: C.expenses },
+                { key: 'profit', label: 'Profit', color: C.profit },
               ]}
             />
           )}
@@ -431,8 +489,10 @@ function RouteDetail({ id }: { id: string }) {
               {r.competitors.map((c) => (
                 <tr key={c.companyId}>
                   <td>
-                    <span className="inline-block h-2 w-2 mr-2" style={{ background: c.color }} />
-                    {c.name} {c.isYou && <Badge tone="blue">You</Badge>}
+                    <span className="inline-flex items-center gap-2">
+                      <AirlineLogo code={c.code} color={c.color} size={18} />
+                      {c.name} {c.isYou && <Badge tone="blue">You</Badge>}
+                    </span>
                   </td>
                   <td className="num">{c.weeklyFlights}</td>
                   <td className="num">{num(c.seatsPerWeek)}</td>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { X, Loader2 } from 'lucide-react';
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, BarChart, Bar, LineChart, Line, Legend } from 'recharts';
+import { X, Loader2, AlertTriangle, AlertOctagon, Info, ChevronRight } from 'lucide-react';
+import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, BarChart, Bar, LineChart, Line, Legend, PieChart, Pie, Cell } from 'recharts';
 import { compactNum, money } from './format';
 
 export function Card({ title, actions, children, className = '', bodyClass = 'card-b' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string }) {
@@ -20,8 +20,8 @@ export function Card({ title, actions, children, className = '', bodyClass = 'ca
 export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
   return (
     <div className="card px-3 py-2.5 min-w-0">
-      <div className="text-xs font-medium text-ink-3 truncate">{label}</div>
-      <div className={`text-xl font-semibold tabular-nums truncate mt-0.5 ${tone ?? 'text-ink'}`}>{value}</div>
+      <div className="micro truncate">{label}</div>
+      <div className={`text-xl font-semibold tabular-nums truncate mt-1 ${tone ?? 'text-ink'}`}>{value}</div>
       {sub && <div className="text-xs text-ink-4 truncate">{sub}</div>}
     </div>
   );
@@ -165,10 +165,12 @@ export function KV({ k, v }: { k: ReactNode; v: ReactNode }) {
 
 // ------------------------------------------------------------------ Charts
 
-export const CHART_COLORS = ['#2160c4', '#1b8a5a', '#c98a12', '#b8457a', '#6a52b8', '#c0392b', '#178a8a', '#d0681e', '#6b7685', '#8e4a9e', '#6b8a1f', '#4f86c0'];
+export const CHART_COLORS = ['#2a66ad', '#12a4b6', '#c98a12', '#1c7c4a', '#6a52b8', '#c0392b', '#b8457a', '#d0681e', '#6b7685', '#0e2643', '#6b8a1f', '#4f86c0'];
+/** Semantic chart colors shared by every page. */
+export const C = { revenue: '#2a66ad', expenses: '#c0392b', profit: '#1c7c4a', pax: '#12a4b6', fleet: '#0e2643', lf: '#c98a12', cash: '#2a66ad', valuation: '#6a52b8' };
 
-const axis = { stroke: '#5c6776', fontSize: 11, tickLine: false, axisLine: { stroke: '#dce0e6' } } as const;
-const tooltipStyle = { contentStyle: { background: '#ffffff', border: '1px solid #dce0e6', borderRadius: 6, fontSize: 12, padding: '6px 9px', boxShadow: '0 4px 14px rgb(16 24 40 / 0.08)' }, labelStyle: { color: '#131922', fontWeight: 600 } } as const;
+const axis = { stroke: '#5d6672', fontSize: 11, tickLine: false, axisLine: { stroke: '#dcd9d1' } } as const;
+const tooltipStyle = { contentStyle: { background: '#ffffff', border: '1px solid #dcd9d1', borderRadius: 6, fontSize: 12, padding: '6px 9px', boxShadow: '0 4px 14px rgb(16 24 40 / 0.08)' }, labelStyle: { color: '#121820', fontWeight: 600 } } as const;
 
 type Series = { key: string; label: string; color?: string };
 
@@ -184,7 +186,7 @@ export function MoneyArea({ data, series, height = 220, xKey = 'label', stacked 
             </linearGradient>
           ))}
         </defs>
-        <CartesianGrid stroke="#ebeef2" vertical={false} />
+        <CartesianGrid stroke="#e9e7e1" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={30} />
         <YAxis {...axis} width={62} tickFormatter={(v) => money(v)} />
         <Tooltip {...tooltipStyle} formatter={(v) => money(Number(v))} />
@@ -200,7 +202,7 @@ export function NumberLine({ data, series, height = 220, xKey = 'label', format 
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="#ebeef2" vertical={false} />
+        <CartesianGrid stroke="#e9e7e1" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={30} />
         <YAxis {...axis} width={56} tickFormatter={(v) => format(Number(v))} />
         <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} />
@@ -217,7 +219,7 @@ export function SimpleBars({ data, series, height = 220, xKey = 'label', format 
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="#ebeef2" vertical={false} />
+        <CartesianGrid stroke="#e9e7e1" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={10} />
         <YAxis {...axis} width={62} tickFormatter={(v) => format(Number(v))} />
         <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} cursor={{ fill: '#f2f6fc' }} />
@@ -226,5 +228,126 @@ export function SimpleBars({ data, series, height = 220, xKey = 'label', format 
         ))}
       </BarChart>
     </ResponsiveContainer>
+  );
+}
+
+// ------------------------------------------------------------------ Dashboard pieces
+
+/** Tiny trend line for KPI tiles. */
+export function Sparkline({ values, color = C.revenue, height = 28, area = true }: { values: number[]; color?: string; height?: number; area?: boolean }) {
+  if (values.length < 2) return <div style={{ height }} />;
+  const W = 120;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * W, height - 2 - ((v - min) / span) * (height - 4)] as const);
+  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  return (
+    <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="w-full block" style={{ height }} aria-hidden>
+      {area && <path d={`${d} L${W} ${height} L0 ${height} Z`} fill={color} opacity={0.1} />}
+      <path d={d} fill="none" stroke={color} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+/** KPI tile: micro label, big figure, optional delta and sparkline. */
+export function Kpi({ label, value, sub, tone, trend, trendColor, onClick }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string; trend?: number[]; trendColor?: string; onClick?: () => void }) {
+  return (
+    <div className={`card px-3 pt-2.5 pb-2 min-w-0 flex flex-col ${onClick ? 'cursor-pointer hover:border-line-3' : ''}`} onClick={onClick}>
+      <div className="micro truncate">{label}</div>
+      <div className={`num-lg truncate mt-1 ${tone ?? 'text-ink'}`}>{value}</div>
+      {sub && <div className="text-xs text-ink-3 truncate mt-0.5">{sub}</div>}
+      {trend && (
+        <div className="mt-auto pt-1.5">
+          <Sparkline values={trend} color={trendColor} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Section label used inside cards. */
+export function SectionLabel({ children, right }: { children: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-2 mb-1.5">
+      <span className="micro">{children}</span>
+      {right}
+    </div>
+  );
+}
+
+export function Donut({ data, height = 180, format = (v: number) => money(v), centerLabel, centerValue }: { data: { label: string; value: number; color?: string }[]; height?: number; format?: (v: number) => string; centerLabel?: string; centerValue?: string }) {
+  const total = data.reduce((s, d) => s + d.value, 0);
+  return (
+    <div className="flex items-center gap-4">
+      <div className="relative shrink-0" style={{ width: height, height }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={data} dataKey="value" nameKey="label" innerRadius="64%" outerRadius="100%" paddingAngle={1} stroke="none" isAnimationActive={false}>
+              {data.map((d, i) => (
+                <Cell key={d.label} fill={d.color ?? CHART_COLORS[i % CHART_COLORS.length]} />
+              ))}
+            </Pie>
+            <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} />
+          </PieChart>
+        </ResponsiveContainer>
+        {centerValue && (
+          <div className="absolute inset-0 grid place-items-center pointer-events-none text-center">
+            <div>
+              <div className="text-base font-semibold tabular-nums">{centerValue}</div>
+              {centerLabel && <div className="micro">{centerLabel}</div>}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="flex-1 min-w-0 space-y-1">
+        {data.slice(0, 8).map((d, i) => (
+          <div key={d.label} className="flex items-center gap-2 text-sm">
+            <span className="h-2.5 w-2.5 rounded-[2px] shrink-0" style={{ background: d.color ?? CHART_COLORS[i % CHART_COLORS.length] }} />
+            <span className="truncate text-ink-2">{d.label}</span>
+            <span className="ml-auto tabular-nums text-ink">{format(d.value)}</span>
+            <span className="w-10 text-right tabular-nums text-ink-4 text-xs">{total ? Math.round((d.value / total) * 100) : 0}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export type AlertItem = { level: 'critical' | 'warning' | 'info'; text: string; section: string; param?: string };
+
+export function AlertList({ alerts, onOpen, empty = 'No operational alerts.' }: { alerts: AlertItem[]; onOpen?: (a: AlertItem) => void; empty?: string }) {
+  if (!alerts.length) return <div className="text-sm text-ink-3 py-2">{empty}</div>;
+  return (
+    <ul className="divide-y divide-line-2">
+      {alerts.map((a, i) => {
+        const Icon = a.level === 'critical' ? AlertOctagon : a.level === 'warning' ? AlertTriangle : Info;
+        const tone = a.level === 'critical' ? 'text-bad' : a.level === 'warning' ? 'text-warn' : 'text-accent';
+        return (
+          <li key={i}>
+            <button className="w-full flex items-start gap-2 py-1.5 text-left text-sm hover:bg-hover -mx-1 px-1 rounded-[4px] cursor-pointer" onClick={() => onOpen?.(a)}>
+              <Icon size={14} className={`mt-0.5 shrink-0 ${tone}`} />
+              <span className="flex-1 text-ink-2">{a.text}</span>
+              <ChevronRight size={14} className="mt-0.5 text-ink-4 shrink-0" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Horizontal meter with label and value, for 0..1 or 0..100 figures. */
+export function Meter({ label, value, max = 1, display, tone }: { label: ReactNode; value: number; max?: number; display?: ReactNode; tone?: string }) {
+  const f = Math.max(0, Math.min(1, value / (max || 1)));
+  const t = tone ?? (f >= 0.7 ? 'bg-good' : f >= 0.45 ? 'bg-warn' : 'bg-bad');
+  return (
+    <div>
+      <div className="flex justify-between text-xs mb-1">
+        <span className="text-ink-3">{label}</span>
+        <span className="tabular-nums text-ink">{display ?? Math.round(f * 100) + '%'}</span>
+      </div>
+      <Bar2 value={f} max={1} tone={t} />
+    </div>
   );
 }

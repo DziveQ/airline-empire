@@ -119,7 +119,7 @@ export function delayProbability(state: WorldState, c: Company, from: string): n
 function dayStat(route: Route, day: number) {
   let s = route.history[route.history.length - 1];
   if (!s || s.day !== day) {
-    s = { day, pax: 0, paxConnecting: 0, seats: 0, revenue: 0, cost: 0, cargoKg: 0, flights: 0, demand: 0 };
+    s = { day, pax: 0, paxConnecting: 0, seats: 0, revenue: 0, cost: 0, cargoKg: 0, flights: 0, demand: 0, fuel: 0, fees: 0, service: 0, maint: 0 };
     route.history.push(s);
     if (route.history.length > 120) route.history.shift();
   }
@@ -274,6 +274,10 @@ function executeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIns
   rs.seats += seatsTotal;
   rs.revenue += revenue;
   rs.cost += costs.total;
+  rs.fuel = (rs.fuel ?? 0) + costs.fuel + costs.carbon;
+  rs.fees = (rs.fees ?? 0) + costs.airportFees + costs.navigation + costs.handling;
+  rs.service = (rs.service ?? 0) + costs.catering;
+  rs.maint = (rs.maint ?? 0) + costs.maintenance;
   rs.cargoKg += f.cargoKg;
   rs.flights += 1;
   rs.demand = Math.round(route.demandToday);

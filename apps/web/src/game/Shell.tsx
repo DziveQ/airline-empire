@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  LayoutDashboard, Globe2, Route as RouteIcon, Plane, Building2, Network, Users, Landmark, FlaskConical, Rocket, ShoppingCart, Swords, Package, Newspaper, BarChart3, Settings, Megaphone, Target, Handshake, Pause, Play, SkipForward, Menu, ChevronLeft,
+  LayoutDashboard, Globe2, Route as RouteIcon, Plane, Building2, Network, Users, Landmark, FlaskConical, Rocket, ShoppingCart, Swords, Package, Newspaper, BarChart3, Settings, Megaphone, Target, Handshake, Pause, Play, SkipForward, Menu, ChevronLeft, ChevronDown, RadioTower, Armchair, Bell,
 } from 'lucide-react';
-import { api, GameContext, useGame, useGameState, useWorldEvents, invalidateGame, type GameCtx } from '../api';
+import { AirlineLogo } from '../art/AirlineLogo';
+import { api, GameContext, useGame, useGameState, useView, useWorldEvents, invalidateGame, type GameCtx } from '../api';
 import { money, pct } from '../format';
-import { Spinner } from '../ui';
+import { Spinner, AlertList } from '../ui';
 import { toast } from '../toast';
 import { Overview } from './sections/Overview';
 import { WorldMap } from './sections/WorldMap';
@@ -23,7 +24,8 @@ import { Cargo } from './sections/Cargo';
 import { News } from './sections/News';
 import { Statistics } from './sections/Statistics';
 import { CompanySettings } from './sections/CompanySettings';
-import { Marketing } from './sections/Marketing';
+import { Marketing, PassengerExperience } from './sections/Marketing';
+import { Operations } from './sections/Operations';
 import { Missions } from './sections/Missions';
 import { Alliances } from './sections/Alliances';
 
@@ -37,22 +39,24 @@ const GROUPS: Group[] = ['General', 'Operations', 'Commercial', 'Corporate'];
 const SECTIONS: { id: string; label: string; group: Group; icon: ComponentType<{ size?: number; strokeWidth?: number }>; component: ComponentType<SectionProps> }[] = [
   { id: 'overview', label: 'Overview', group: 'General', icon: LayoutDashboard, component: Overview },
   { id: 'map', label: 'World Map', group: 'General', icon: Globe2, component: WorldMap },
+  { id: 'missions', label: 'Missions', group: 'General', icon: Target, component: Missions },
+  { id: 'news', label: 'News', group: 'General', icon: Newspaper, component: News },
+  { id: 'statistics', label: 'Statistics', group: 'General', icon: BarChart3, component: Statistics },
   { id: 'routes', label: 'Routes', group: 'Operations', icon: RouteIcon, component: Routes },
   { id: 'fleet', label: 'Fleet', group: 'Operations', icon: Plane, component: Fleet },
   { id: 'airports', label: 'Airports', group: 'Operations', icon: Building2, component: Airports },
   { id: 'hubs', label: 'Hubs', group: 'Operations', icon: Network, component: Hubs },
-  { id: 'employees', label: 'Employees', group: 'Corporate', icon: Users, component: Employees },
-  { id: 'finance', label: 'Finance', group: 'Corporate', icon: Landmark, component: Finance },
-  { id: 'research', label: 'Research', group: 'Corporate', icon: FlaskConical, component: Research },
-  { id: 'upgrades', label: 'Upgrades', group: 'Corporate', icon: Rocket, component: Upgrades },
+  { id: 'cargo', label: 'Cargo', group: 'Operations', icon: Package, component: Cargo },
+  { id: 'operations', label: 'Flight Operations', group: 'Operations', icon: RadioTower, component: Operations },
   { id: 'market', label: 'Market', group: 'Commercial', icon: ShoppingCart, component: Market },
-  { id: 'marketing', label: 'Marketing & Product', group: 'Commercial', icon: Megaphone, component: Marketing },
+  { id: 'marketing', label: 'Marketing', group: 'Commercial', icon: Megaphone, component: Marketing },
+  { id: 'experience', label: 'Passenger Experience', group: 'Commercial', icon: Armchair, component: PassengerExperience },
   { id: 'competitors', label: 'Competitors', group: 'Commercial', icon: Swords, component: Competitors },
   { id: 'alliances', label: 'Alliances', group: 'Commercial', icon: Handshake, component: Alliances },
-  { id: 'missions', label: 'Missions', group: 'General', icon: Target, component: Missions },
-  { id: 'cargo', label: 'Cargo', group: 'Operations', icon: Package, component: Cargo },
-  { id: 'news', label: 'News', group: 'General', icon: Newspaper, component: News },
-  { id: 'statistics', label: 'Statistics', group: 'General', icon: BarChart3, component: Statistics },
+  { id: 'employees', label: 'Employees', group: 'Corporate', icon: Users, component: Employees },
+  { id: 'finance', label: 'Finance', group: 'Corporate', icon: Landmark, component: Finance },
+  { id: 'research', label: 'Research & Development', group: 'Corporate', icon: FlaskConical, component: Research },
+  { id: 'upgrades', label: 'Upgrades', group: 'Corporate', icon: Rocket, component: Upgrades },
   { id: 'settings', label: 'Company Settings', group: 'Corporate', icon: Settings, component: CompanySettings },
 ];
 
@@ -120,50 +124,25 @@ function Frame({ route, navOpen, setNavOpen }: { route: { section: string; param
     <div className="h-full flex flex-col">
       <div className="flex-1 min-h-0 flex">
         {/* Sidebar */}
-        <aside className={`fixed inset-y-0 left-0 z-40 w-[214px] shrink-0 bg-side flex flex-col text-side-text transition-transform lg:static lg:translate-x-0 ${navOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <aside className={`fixed inset-y-0 left-0 z-40 w-[224px] shrink-0 bg-side flex flex-col text-side-text transition-transform lg:static lg:translate-x-0 ${navOpen ? 'translate-x-0' : '-translate-x-full'}`}>
           <div className="px-3.5 pt-3.5 pb-3 border-b border-side-line">
             <div className="flex items-center gap-2.5">
-              <div className="grid h-[34px] w-[34px] place-items-center rounded-[7px] text-[12px] font-bold tracking-wide text-white shrink-0" style={{ background: h.color }}>
-                {h.code}
-              </div>
+              <AirlineLogo code={h.code} color={h.color} size={36} />
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-white truncate">{h.name}</div>
                 <div className="text-xs text-side-dim truncate">
-                  {h.positioningLabel} · HQ {h.hq}
+                  <span className="font-mono text-side-text">{h.code}</span> · {h.positioningLabel} · HQ {h.hq}
                 </div>
               </div>
             </div>
             <div className="mt-3 flex items-center gap-2 text-xs text-side-dim" title={`${Math.floor(h.xp)} / ${Math.floor(h.xpNext)} XP`}>
               <span className="whitespace-nowrap font-medium text-side-text">Level {h.level}</span>
               <div className="h-[4px] flex-1 rounded-full bg-white/10 overflow-hidden">
-                <div className="h-full rounded-full bg-gold" style={{ width: `${Math.min(100, (h.xp / h.xpNext) * 100)}%` }} />
+                <div className="h-full rounded-full bg-gold transition-[width] duration-500" style={{ width: `${Math.min(100, (h.xp / h.xpNext) * 100)}%` }} />
               </div>
             </div>
           </div>
-          <nav className="side-scroll flex-1 overflow-y-auto px-2 pb-3">
-            {GROUPS.map((g) => (
-              <div key={g}>
-                <div className="px-2.5 pt-4 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-side-dim">{g}</div>
-                {SECTIONS.filter((s) => s.group === g).map((s) => {
-                  const Icon = s.icon;
-                  const active = s.id === section.id;
-                  return (
-                    <button
-                      key={s.id}
-                      onClick={() => ctx.goto(s.id)}
-                      className={`w-full flex items-center gap-2.5 h-[31px] px-2.5 rounded-[6px] text-sm text-left cursor-pointer transition-colors ${active ? 'bg-side-active text-white font-medium' : 'hover:bg-side-hover hover:text-white'}`}
-                    >
-                      <span className={active ? 'text-[#7fb2ff]' : 'text-side-dim'}>
-                        <Icon size={15} strokeWidth={1.75} />
-                      </span>
-                      {s.label}
-                      {s.id === 'research' && h.skillPoints > 0 && <span className="ml-auto px-1.5 rounded-[4px] text-[10px] font-semibold leading-[16px] bg-gold text-side-2">{h.skillPoints} SP</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </nav>
+          <SideNav active={section.id} skillPoints={h.skillPoints} />
           <button className="flex items-center gap-1.5 h-[40px] px-4 text-xs text-side-text border-t border-side-line hover:bg-side-hover hover:text-white cursor-pointer" onClick={ctx.exit}>
             <ChevronLeft size={14} /> All airlines
           </button>
@@ -191,10 +170,73 @@ function Frame({ route, navOpen, setNavOpen }: { route: { section: string; param
   );
 }
 
+function SideNav({ active, skillPoints }: { active: string; skillPoints: number }) {
+  const ctx = useGame();
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('ae.navCollapsed') ?? '{}');
+    } catch {
+      return {};
+    }
+  });
+  const toggle = (g: string) => {
+    const next = { ...collapsed, [g]: !collapsed[g] };
+    setCollapsed(next);
+    localStorage.setItem('ae.navCollapsed', JSON.stringify(next));
+  };
+  return (
+    <nav className="side-scroll flex-1 overflow-y-auto px-2 pb-3">
+      {GROUPS.map((g) => {
+        const items = SECTIONS.filter((s) => s.group === g);
+        const hasActive = items.some((s) => s.id === active);
+        const closed = collapsed[g] && !hasActive;
+        return (
+          <div key={g}>
+            <button className="w-full flex items-center justify-between px-2.5 pt-4 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-side-dim hover:text-side-text cursor-pointer" onClick={() => toggle(g)} aria-expanded={!closed}>
+              {g}
+              <ChevronDown size={12} className={`transition-transform ${closed ? '-rotate-90' : ''}`} />
+            </button>
+            {!closed &&
+              items.map((s) => {
+                const Icon = s.icon;
+                const on = s.id === active;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => ctx.goto(s.id)}
+                    className={`relative w-full flex items-center gap-2.5 h-[31px] px-2.5 rounded-[6px] text-sm text-left cursor-pointer transition-colors ${on ? 'bg-side-active text-white font-medium' : 'hover:bg-side-hover hover:text-white'}`}
+                  >
+                    {on && <span className="absolute left-0 top-[7px] bottom-[7px] w-[3px] rounded-r-[2px] bg-flight" />}
+                    <span className={on ? 'text-[#6fd0dc]' : 'text-side-dim'}>
+                      <Icon size={15} strokeWidth={1.75} />
+                    </span>
+                    <span className="truncate">{s.label}</span>
+                    {s.id === 'research' && skillPoints > 0 && <span className="ml-auto shrink-0 whitespace-nowrap px-1.5 rounded-[4px] text-[10px] font-semibold leading-[16px] bg-gold text-side-2">{skillPoints} SP</span>}
+                  </button>
+                );
+              })}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+function Metric({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={`flex flex-col items-end leading-tight px-3 border-l border-navy-line first:border-l-0 ${className}`}>
+      <span className="text-[10px] font-semibold uppercase tracking-[0.07em] text-navy-dim">{label}</span>
+      <span className="text-[15px] font-semibold tabular-nums text-white">{children}</span>
+    </div>
+  );
+}
+
 function TopBar({ onMenu }: { onMenu: () => void }) {
-  const { worldId } = useGame();
+  const { worldId, goto } = useGame();
   const qc = useQueryClient();
   const s = useGameState().data!;
+  const live = useView('header').data ?? s.header;
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const control = async (body: object) => {
     try {
       await api(`/worlds/${worldId}/control`, { body });
@@ -218,20 +260,22 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   });
   const tb = 'grid place-items-center h-[26px] min-w-[34px] px-2 rounded-[5px] text-sm font-medium cursor-pointer transition-colors';
-  const idle = 'text-ink-3 hover:text-ink hover:bg-panel';
+  const idle = 'text-navy-text hover:text-white hover:bg-white/10';
+  const critical = live.alerts.filter((a) => a.level === 'critical').length;
+  const warn = live.alerts.filter((a) => a.level === 'warning').length;
   return (
-    <header className="h-[50px] shrink-0 border-b border-line bg-panel flex items-center gap-3 px-5">
-      <button className="lg:hidden btn-ghost btn-sm" onClick={onMenu} aria-label="Menu">
-        <Menu size={14} />
+    <header className="h-[54px] shrink-0 bg-navy text-white flex items-center gap-3 px-4 border-b border-navy-line">
+      <button className="lg:hidden grid place-items-center h-[30px] w-[30px] rounded-[6px] text-navy-text hover:bg-white/10" onClick={onMenu} aria-label="Menu">
+        <Menu size={16} />
       </button>
-      <div className={`flex items-center gap-0.5 p-[3px] rounded-[8px] bg-head border border-line ${s.isCreator ? '' : 'pointer-events-none opacity-50'}`} title={s.isCreator ? undefined : 'Only the world host controls time'}>
-        <button className={`${tb} ${s.paused ? 'bg-warn-bg text-warn' : idle}`} onClick={() => control({ action: s.paused ? 'resume' : 'pause' })} title="Pause / resume (Space)">
+      <div className={`flex items-center gap-0.5 p-[3px] rounded-[8px] bg-white/[0.06] border border-navy-line ${s.isCreator ? '' : 'pointer-events-none opacity-50'}`} title={s.isCreator ? undefined : 'Only the world host controls time'}>
+        <button className={`${tb} ${s.paused ? 'bg-[#f2b54b] text-navy' : idle}`} onClick={() => control({ action: s.paused ? 'resume' : 'pause' })} title="Pause / resume (Space)" aria-label={s.paused ? 'Resume' : 'Pause'}>
           {s.paused ? <Play size={13} /> : <Pause size={13} />}
         </button>
         {[1, 2, 5, 10].map((sp) => (
           <button
             key={sp}
-            className={`${tb} tabular-nums ${!s.paused && s.speed === sp ? 'bg-panel text-accent font-semibold shadow-[0_1px_2px_rgb(16_24_40/0.10)]' : s.speed === sp ? 'bg-panel/70 text-ink' : idle}`}
+            className={`${tb} tabular-nums ${!s.paused && s.speed === sp ? 'bg-white text-navy font-semibold' : s.speed === sp ? 'bg-white/15 text-white' : idle}`}
             onClick={async () => {
               await control({ action: 'speed', speed: sp });
               if (s.paused) await control({ action: 'resume' });
@@ -240,22 +284,53 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
             {sp}x
           </button>
         ))}
-        <button className={`${tb} ${idle}`} onClick={() => control({ action: 'advanceDay' })} title="Advance to next day">
+        <button className={`${tb} ${idle}`} onClick={() => control({ action: 'advanceDay' })} title="Advance to next day" aria-label="Advance one day">
           <SkipForward size={13} />
         </button>
       </div>
       <div className="flex flex-col leading-tight whitespace-nowrap">
-        <span className="text-base font-semibold tabular-nums">{s.clock.label}</span>
-        <span className={`text-xs ${s.paused ? 'text-warn' : 'text-ink-3'}`}>{s.paused ? 'Paused' : `Running at ${s.speed}x`}</span>
+        <span className="text-[15px] font-semibold tabular-nums">{s.clock.label}</span>
+        <span className={`text-xs ${s.paused ? 'text-[#f2b54b]' : 'text-navy-dim'}`}>{s.paused ? 'Paused' : `Running at ${s.speed}x`}</span>
       </div>
-      <div className="ml-auto flex items-center gap-2 text-sm whitespace-nowrap">
-        <div className="flex flex-col items-end leading-tight px-3">
-          <span className="text-[11px] uppercase tracking-[0.05em] text-ink-4">Cash</span>
-          <span className={`text-base font-semibold tabular-nums ${s.header.cash < 0 ? 'text-bad' : ''}`}>{money(s.header.cash)}</span>
-        </div>
-        <div className="hidden sm:flex flex-col items-end leading-tight pl-3 border-l border-line-2">
-          <span className="text-[11px] uppercase tracking-[0.05em] text-ink-4">Reputation</span>
-          <span className="text-base font-semibold tabular-nums">{s.header.reputation.toFixed(0)}</span>
+      <div className="ml-auto flex items-center whitespace-nowrap">
+        <Metric label="Cash">
+          <span className={live.cash < 0 ? 'text-[#ff8a7a]' : ''}>{money(live.cash)}</span>
+        </Metric>
+        <Metric label="Yesterday P/L" className="hidden md:flex">
+          <span className={live.yesterdayProfit === null ? '' : live.yesterdayProfit >= 0 ? 'text-[#6fd39a]' : 'text-[#ff8a7a]'}>{live.yesterdayProfit === null ? '-' : money(live.yesterdayProfit, { sign: true })}</span>
+        </Metric>
+        <Metric label="Reputation" className="hidden sm:flex">
+          {live.reputation.toFixed(0)}
+        </Metric>
+        <button className="flex flex-col items-end leading-tight px-3 border-l border-navy-line hover:bg-white/5 cursor-pointer" onClick={() => goto('operations')} title="Open flight operations">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.07em] text-navy-dim">Airborne</span>
+          <span className="text-[15px] font-semibold tabular-nums text-[#4fd6e5] inline-flex items-center gap-1.5">
+            {live.activeFlights > 0 && <span className="live-dot" />}
+            {live.activeFlights}
+          </span>
+        </button>
+        <div className="relative pl-2 border-l border-navy-line">
+          <button className={`relative grid place-items-center h-[34px] w-[38px] rounded-[6px] cursor-pointer ${alertsOpen ? 'bg-white/15' : 'hover:bg-white/10'}`} onClick={() => setAlertsOpen((v) => !v)} aria-label={`${live.alerts.length} alerts`}>
+            <Bell size={17} className={critical ? 'text-[#ff8a7a]' : warn ? 'text-[#f2b54b]' : 'text-navy-text'} />
+            {live.alerts.length > 0 && <span className={`absolute top-[3px] right-[3px] min-w-[16px] h-[16px] px-1 rounded-[8px] text-[10px] font-semibold leading-[16px] text-center ${critical ? 'bg-bad text-white' : 'bg-[#f2b54b] text-navy'}`}>{live.alerts.length}</span>}
+          </button>
+          {alertsOpen && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setAlertsOpen(false)} />
+              <div className="absolute right-0 top-[42px] z-50 w-[360px] card shadow-[0_12px_32px_rgb(11_18_32/0.18)] text-ink fade-in">
+                <div className="card-h">Operational alerts</div>
+                <div className="px-3 py-1.5 max-h-[360px] overflow-y-auto">
+                  <AlertList
+                    alerts={live.alerts}
+                    onOpen={(a) => {
+                      setAlertsOpen(false);
+                      goto(a.section, a.param);
+                    }}
+                  />
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </header>

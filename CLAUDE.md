@@ -18,7 +18,7 @@ The owner wants a real game, not a prototype. They expect you to write, run, tes
 - **v0.2 is playable end to end.** Roadmap phases 1 to 6 are done. Phase 7 (balance, polish, multiplayer UX) is in progress.
 - **Server only.** The game always runs against the Fastify server. A client-only GitHub Pages build existed briefly and was removed at the owner's request; do not bring it back.
 - **Content expansion (v0.2):** 665 airports in 164 countries, 62 aircraft models, 62 research techs, 38 skills, 21 upgrades, 55 achievements, more world events, plus three new systems: onboard product and marketing campaigns, missions (contracts), and alliances.
-- **UI is a balanced modern console** (Dec 2026). The owner found the first redesign too "old boxy" and also rejects the generic AI or SaaS look. See "UI rules".
+- **UI is a premium airline-operations console** (v0.3 UI overhaul, phase 1 done, Dec 2026). The owner found the first redesign too "old boxy", rejects the generic AI or SaaS look, and then asked for a polished, realistic management game. See "UI rules".
 - **Some 3D:** a three.js globe toggle on the World Map and a small procedural 3D aircraft in the acquire dialog. The owner wants a little 3D, not a 3D game.
 - **Checks pass:** `npm test` (65 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
 - **Biggest open problem is balance.** The player's starter network loses money. AI margins are too high, and the cargo AI is not viable.
@@ -31,7 +31,7 @@ npm workspaces monorepo:
 - `apps/server`:
   - Fastify 5 and Prisma 6. Dev uses SQLite at `apps/server/prisma/data/airline.db`, and the schema is Postgres-compatible.
   - Auth, world runtime and clock, SSE events, and snapshot persistence.
-- `apps/web`: React 19, Vite, Tailwind v4, TanStack Query, Recharts, d3-geo and three.js. There are 19 game sections in `src/game/sections`.
+- `apps/web`: React 19, Vite, Tailwind v4, TanStack Query, Recharts, d3-geo and three.js. There are 21 game sections in `src/game/sections` (Flight Operations and Passenger Experience were added in v0.3).
 
 ## Running
 
@@ -59,18 +59,26 @@ The web app is at http://localhost:5173. The API is at http://127.0.0.1:3001, an
 ## UI rules (owner requirements)
 
 Theme tokens are in `apps/web/src/index.css`:
-- Colors: `ws`, `panel`, `field`, `head`, `line*`, `ink*`, `side*`, `accent`, `good/bad/warn` plus `-bg` and `-line` variants.
+- Colors: warm-white surfaces `ws`, `panel`, `field`, `head`, `hover`, `sel`, `line*`, `ink*`; charcoal sidebar `side*`; deep navy `navy*` (top bar and hero bands); aviation-blue `accent`; `flight` cyan (live flights and flight paths); `good/bad/warn` plus `-bg` and `-line` variants.
 - Type is IBM Plex Sans and Mono (`@fontsource`). `--spacing: 3.5px` and a compact text scale (body 12.5px).
-- Component classes: `.card`, `.card-h`, `.card-b`, `.tile`, `.btn`, `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.btn-sm`, `.input`, `.label`, `.opt`/`.opt-on` (selectable option rows), `.tbl`, `.pill`.
+- Component classes: `.card`, `.card-h`, `.card-b`, `.tile`, `.btn`, `.btn-primary`, `.btn-ghost`, `.btn-danger`, `.btn-sm`, `.input`, `.label`, `.opt`/`.opt-on` (selectable option rows), `.tbl`, `.pill`, `.micro` (uppercase micro-label), `.hero` (navy detail-page band), `.live-dot`, `.fade-in`.
 
-Shared components are in `apps/web/src/ui.tsx`: Card, Stat, PageHeader, Modal, Tabs, Badge, and the chart helpers.
+Shared components are in `apps/web/src/ui.tsx`: Card, Stat, Kpi (with sparkline), PageHeader, Modal, Tabs, Badge, Meter, Donut, AlertList, SectionLabel, and the chart helpers. Chart colors come from `C` (revenue, expenses, profit, pax, fleet, lf, cash, valuation).
+
+SVG art lives in `apps/web/src/art/`, with no external images:
+- `AircraftArt`: side-view aircraft in the airline's livery. The shape comes from category and model name.
+- `AirlineLogo`: a tail-badge logo picked from the airline code.
+- `AirportArt`: a schematic aerial layout seeded by the airport code. It is illustrative, so label it as such.
+
+The world map (`game/MapCanvas.tsx`) uses a dark navy theme. Own routes are green when profitable, red when losing money and blue when new. Competitor routes are grey and planned routes are dashed amber. Live aircraft are drawn with their heading and a cyan flown track. Congestion and demand are optional layers.
 
 Follow these rules:
-- Modern but restrained: deep navy sidebar, white cards on a cool grey workspace, one cobalt accent, signal colors only for status.
+- Premium but restrained: charcoal sidebar with collapsible groups, navy top bar, warm-white cards, one aviation-blue accent, cyan only for live flights, signal colors only for status.
+- Never show fake data. Visuals must reflect real simulation state. Label illustrative art (for example the airport layout) as schematic.
 - Modest radii (8px cards, 6px buttons and inputs, 10px modals) and at most a hairline shadow. No gradients, glass, blur, glow or pill-shaped buttons.
 - Keep layouts reasonably dense: thin borders, small type, compact tables with uppercase headers. Underline tabs, segmented time controls.
 - Do not add decorative icons. Icons are allowed only when they carry meaning, such as status or warnings, or in the navigation.
-- Use the theme tokens, not raw Tailwind palette colors such as `slate-*`, `sky-*` or `navy-*`.
+- Use the theme tokens, not raw Tailwind palette colors such as `slate-*` or `sky-*`.
 - The owner mentioned a reference screenshot, but it never reached us. If they supply it, match it.
 
 ## Gotchas

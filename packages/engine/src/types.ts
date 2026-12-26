@@ -443,6 +443,11 @@ export interface RouteDayStat {
   cargoKg: number;
   flights: number;
   demand: number;
+  /** Direct cost breakdown (absent in saves from before v0.3). */
+  fuel?: Cents;
+  fees?: Cents;
+  service?: Cents;
+  maint?: Cents;
 }
 
 export interface Route {
