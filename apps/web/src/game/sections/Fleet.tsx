@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ShoppingCart, Trash2, Wrench, LayoutGrid, List } from 'lucide-react';
+import { openAircraft3D } from '../AircraftViewer';
+import { specFor } from '../../three/specs';
 import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
 import { AircraftArt } from '../../art/AircraftArt';
 import { money, num, pct, tone, weekTime, minutesToClock } from '../../format';
@@ -372,6 +374,11 @@ function AircraftHero({ a, onBack }: { a: ViewData['aircraft']; onBack: () => vo
               </span>
             )}
           </div>
+          {specFor(a.modelId) && (
+            <button className="btn btn-primary btn-sm mt-3 self-start" onClick={() => openAircraft3D(a.id)}>
+              3D view and upgrades
+            </button>
+          )}
           <div className="mt-auto pt-4 grid grid-cols-3 gap-px rounded-[6px] overflow-hidden bg-navy-line border border-navy-line">
             {[
               [a.freighter ? 'Payload' : 'Seats', a.freighter ? `${num(a.cargoKg / 1000)} t` : `${a.seats}`],

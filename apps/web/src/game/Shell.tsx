@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { FlightReleaseHost } from './FlightRelease';
+import { AircraftViewerHost } from './AircraftViewer';
 import {
   LayoutDashboard, Globe2, Route as RouteIcon, Plane, Building2, Network, Users, Landmark, FlaskConical, Rocket, ShoppingCart, Swords, Package, Newspaper, BarChart3, Settings, Megaphone, Target, Handshake, ChevronLeft, ChevronDown, RadioTower, Armchair, Bell, Wallet, TrendingUp, TrendingDown, Star, LogOut, PanelLeftOpen, PanelLeftClose, Clock3, MoonStar,
 } from 'lucide-react';
@@ -175,6 +176,7 @@ function Frame({ route }: { route: { section: string; param?: string }; navOpen:
       <HudBar style={{ top: GAP, left, right: GAP, height: HUD_H }} />
       <AwayReportDialog />
       <FlightReleaseHost />
+      <AircraftViewerHost />
 
       {!onMap && (
         <div className="pointer-events-none absolute z-20 flex flex-col" style={area}>

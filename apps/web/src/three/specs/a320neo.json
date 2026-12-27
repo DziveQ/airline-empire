@@ -1,0 +1,143 @@
+{
+  "modelId": "a320neo",
+  "file": "/models/narrowbody.glb",
+  "saveAs": "apps/web/public/models/narrowbody.glb",
+  "lengthM": 37.57,
+  "credit": {
+    "title": "Airplane",
+    "author": "Poly by Google",
+    "licence": "CC-BY 3.0",
+    "url": "https://poly.pizza/m/a3XrQkLNna9",
+    "note": "Generic twin-engine narrowbody close to A320neo proportions, not an exact A320neo"
+  },
+  "parts": [
+    {
+      "id": "gear_nose",
+      "group": "gear",
+      "label": "Nose landing gear",
+      "pos": [
+        0,
+        1.8,
+        32.3
+      ],
+      "size": [
+        3.2,
+        3.6,
+        4.2
+      ],
+      "rotY": 0
+    },
+    {
+      "id": "gear_main_l",
+      "group": "gear",
+      "label": "Left main gear and brakes",
+      "pos": [
+        9.8,
+        1.9,
+        1.4
+      ],
+      "size": [
+        4,
+        3.8,
+        4.4
+      ],
+      "rotY": 0
+    },
+    {
+      "id": "gear_main_r",
+      "group": "gear",
+      "label": "Right main gear and brakes",
+      "pos": [
+        -16.6,
+        1.9,
+        1.4
+      ],
+      "size": [
+        4,
+        3.8,
+        4.4
+      ],
+      "rotY": 0
+    },
+    {
+      "id": "engine_l",
+      "group": "engine",
+      "label": "Left engine",
+      "pos": [
+        14.25,
+        5.5,
+        11.5
+      ],
+      "size": [
+        7.4,
+        7,
+        14
+      ],
+      "rotY": 0
+    },
+    {
+      "id": "engine_r",
+      "group": "engine",
+      "label": "Right engine",
+      "pos": [
+        -14.25,
+        5.5,
+        11.5
+      ],
+      "size": [
+        7.4,
+        7,
+        14
+      ],
+      "rotY": 0
+    },
+    {
+      "id": "tank_wing_l",
+      "group": "tank",
+      "label": "Left wing tank",
+      "pos": [
+        27,
+        8.5,
+        -4.7
+      ],
+      "size": [
+        24,
+        1.8,
+        5.2
+      ],
+      "rotY": 20
+    },
+    {
+      "id": "tank_wing_r",
+      "group": "tank",
+      "label": "Right wing tank",
+      "pos": [
+        -27,
+        8.5,
+        -4.7
+      ],
+      "size": [
+        24,
+        1.8,
+        5.2
+      ],
+      "rotY": -20
+    },
+    {
+      "id": "tank_centre",
+      "group": "tank",
+      "label": "Centre tank and ACT bay",
+      "pos": [
+        0,
+        6.4,
+        -2
+      ],
+      "size": [
+        11,
+        4.4,
+        14
+      ],
+      "rotY": 0
+    }
+  ]
+}

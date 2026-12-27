@@ -23,4 +23,6 @@ export { DEFAULT_START_MS } from './world';
 export { airportTimeZone } from './data/timezones';
 export { planFlight, etopsRequirement, type FlightRelease, type FuelPlan, type WeightPlan } from './systems/dispatch';
 export { PERFORMANCE, DISPATCH, FLIGHT_TIMING } from './data/performance';
+export { MOD_OPTIONS, MOD_BY_ID, PART_LIFE, BRAKE_COOLING, type ModOption, type PartGroup } from './data/aircraftMods';
+export { aircraftPerformance, checkMod, engineHours, gearCycles, brakeCoolingMin } from './systems/mods';
 export { weatherAt, type Weather } from './systems/weather';

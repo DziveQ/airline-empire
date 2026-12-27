@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Layers, Landmark, PlaneTakeoff, PlaneLanding, Clock3, Inbox as Inbox_, Newspaper, AlertTriangle, X, Plus, Minus, Maximize2 } from 'lucide-react';
 import { openFlightRelease } from '../FlightRelease';
+import { openAircraft3D } from '../AircraftViewer';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { useGame, useGameState, useView, useNow, type ViewData } from '../../api';
 import { money, num, pct, localTime, utcOffsetLabel } from '../../format';
@@ -243,6 +244,11 @@ function FlightPanel({ id }: { id: string }) {
             </button>
             <button className="btn-primary btn-sm flex-1" onClick={() => openFlightRelease(own.id)}>
               Flight release
+            </button>
+          </div>
+          <div className="flex gap-1.5">
+            <button className="btn-ghost btn-sm flex-1" onClick={() => openAircraft3D(own.aircraftId)}>
+              3D view and upgrades
             </button>
           </div>
         </>

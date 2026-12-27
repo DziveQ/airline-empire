@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { MODEL_SPECS } from '../../three/specs';
 import { Save } from 'lucide-react';
 import { api, useCommand, useGame, useGameState } from '../../api';
 import { Card, PageHeader, Spinner, Field, KV, ConfirmButton } from '../../ui';
@@ -117,6 +118,18 @@ export function CompanySettings() {
                   {p.artist} · {p.license}
                 </span>
               </span>
+            </a>
+          ))}
+        </div>
+      </Card>
+      <Card title="3D model credits">
+        <div className="grid gap-1.5 md:grid-cols-2 xl:grid-cols-3">
+          {MODEL_SPECS.map((m) => (
+            <a key={m.modelId} href={m.credit.url} target="_blank" rel="noreferrer" className="border border-line-2 p-2 text-xs leading-tight hover:bg-hover">
+              <span className="block text-ink-2">
+                "{m.credit.title}" by {m.credit.author} · {m.credit.licence}
+              </span>
+              <span className="block text-ink-4">Used for the {m.modelId} 3D view. {m.credit.note}.</span>
             </a>
           ))}
         </div>

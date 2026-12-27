@@ -13,24 +13,25 @@ A deep, grindy commercial airline tycoon game that runs in a desktop browser. Th
 
 The owner wants a real game, not a prototype. They expect you to write, run, test and fix the code yourself, and to make normal engineering decisions without asking for approval each time.
 
-## Where we are (27 Dec 2026)
+## Where we are (28 Dec 2026)
 
 - **v0.2 is playable end to end.** Roadmap phases 1 to 6 are done. Phase 7 (balance, polish, multiplayer UX) is in progress.
 - **Server only.** The game always runs against the Fastify server. A client-only GitHub Pages build existed briefly and was removed at the owner's request; do not bring it back.
 - **Real-time rebuild in progress (v0.6, owner spec "realistic, real-time airline tycoon").** Seven phases: 1 UI corrections, real-time clock, offline progress (done); 2 one complete flight with dispatch, fuel and weight limits, release, turnaround and money; 3 an interactive 3D aircraft (React Three Fiber, GLB, clickable part volumes from JSON) with gear, engine and fuel-tank upgrades; 4 crew, maintenance, disruption and staff automation; 5 cabin editor and galley; 6 cockpit, hangar, terminal and operations centre scenes; 7 more aircraft, AI on the same rules, balancing. The owner tests after each phase, so stop at the end of one. Use real-world values as defaults in editable data files and label estimates; never present invented numbers as real. 3D models must be free-licensed (commercial use allowed), recorded in ASSETS.md, and downloaded only with the owner's permission.
-- **v0.6 phase 2 done (one complete flight):** event-driven flight lifecycle, dispatch release (fuel, weights, runway, ETOPS), turnaround tasks, money per flight, Flight Release dialog. See DEVELOPMENT_STATUS.md "Exact next development steps" for where each part lives and for phase 3.
+- **v0.6 phase 2 done (one complete flight):** event-driven flight lifecycle, dispatch release (fuel, weights, runway, ETOPS), turnaround tasks, money per flight, Flight Release dialog.
+- **v0.6 phase 3 done (interactive 3D aircraft):** one aircraft (A320neo) with three upgradable part groups: landing gear (carbon brakes, brake cooling fans), engines (fuel-burn kit, higher thrust rating, performance restoration shop visit) and fuel tanks (one or two additional centre tanks). Upgrades go through `aircraft.modify` and ground the aircraft in a hangar slot; part wear (engine hours, gear cycles) and brake cooling now feed dispatch and the turnaround. See DEVELOPMENT_STATUS.md "Exact next development steps" for where each part lives and for phase 4.
 - **Real time:** 1 game second = 1 real second, UTC. Time never stops, even with the game closed. There are no pause or speed controls.
 - **Content expansion (v0.2):** 665 airports in 164 countries, 62 aircraft models, 62 research techs, 38 skills, 21 upgrades, 55 achievements, more world events, plus three new systems: onboard product and marketing campaigns, missions (contracts), and alliances.
 - **UI is a full-screen dark game shell** (v0.5, Dec 2026). The owner wants it to look like a PC strategy game, not a website: the world map is a persistent full-bleed layer, and the sidebar, HUD, panels, windows and ticker float above it as dark glass. The visual reference was a dark airline-sim dashboard (deep charcoal, blue accent, faint purple glow). Earlier light and "admin dashboard" looks were rejected. See "UI rules".
-- **Some 3D:** a three.js globe toggle on the World Map and a small procedural 3D aircraft in the acquire dialog. The owner wants a little 3D, not a 3D game.
-- **Checks pass:** `npm test` (102 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
+- **3D:** a three.js globe toggle on the World Map, a small procedural 3D aircraft in the acquire dialog, and since phase 3 the interactive aircraft view (React Three Fiber, lazy-loaded; `apps/web/src/three`, `game/AircraftViewer.tsx`). 3D models and their licences are listed in `ASSETS.md`.
+- **Checks pass:** `npm test` (114 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
 - **Biggest open problem is balance.** The player's starter network loses money. AI margins are too high, and the cargo AI is not viable.
 - **Next work:** `DEVELOPMENT_STATUS.md` → "Exact next development steps".
 
 ## Layout
 
 npm workspaces monorepo:
-- `packages/engine`: the pure TypeScript simulation, with no I/O. It holds the world state, 48 command types, the event queue with hourly, daily and flight events, systems (demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more), view models and data (665 airports, 62 aircraft models).
+- `packages/engine`: the pure TypeScript simulation, with no I/O. It holds the world state, 49 command types, the event queue with hourly, daily, flight and hangar-work events, systems (demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more), view models and data (665 airports, 62 aircraft models).
 - `apps/server`:
   - Fastify 5 and Prisma 6. Dev uses SQLite at `apps/server/prisma/data/airline.db`, and the schema is Postgres-compatible.
   - Auth, world runtime and clock, SSE events, and snapshot persistence.
@@ -54,6 +55,7 @@ The web app is at http://localhost:5173. The API is at http://127.0.0.1:3001, an
 - **Caches must not change results.** Example: the modifier cache in `systems/modifiers.ts` keys on the rounded skill and the completed-research list, so its output never depends on cache history.
 - **Real time and the event queue.** `WorldState.queue` holds timed events (UTC ms, ordered by `at` then `seq`); `advanceTo(state, nowMs)` processes everything due. The hourly step is a self-rescheduling queue event. A tick is still one UTC hour counted from `epochDay` (a Monday), so `dayOf(tick) % 7` is the weekday; calendar dates come from the real UTC calendar (`core/time.ts`). The engine never reads the wall clock: the server passes `Date.now()` in (`createWorld({ nowMs })`, `upgradeState(state, nowMs)`, `advanceTo`). Catching up 8 hours in one call must equal advancing minute by minute; `test/realtime.test.ts` checks this.
 - **All durations live in `data/timing.ts`** (real hours). Early items are short on purpose; do not hard-code day counts in systems. Flight-level timing, dispatch rules and aircraft performance live in `data/performance.ts` (`FLIGHT_TIMING`, `DISPATCH`, `PERFORMANCE`; 'p' = rounded public figure, 'e' = estimate).
+- **Aircraft performance goes through `aircraftPerformance(ac)`** in `systems/mods.ts`: it merges `PERFORMANCE` with installed mods and engine wear. Never read `PERFORMANCE[modelId]` directly in dispatch or flight code. Upgrade data lives in `data/aircraftMods.ts`.
 - **Flights are queue events** (`kind: 'flight'`, `phase`, `flightId`), not part of the hourly step. `planFlight` in `systems/dispatch.ts` is pure and must never draw from the RNG (the UI calls it for previews). The queue is a binary heap in `core/queue.ts`; always add events with `schedule()`.
 - **All state changes go through `executeCommand(state, companyId, cmd)`.** It returns `{ok, message, data}` or `{ok: false, error}`. AI airlines use the same commands as the player, with no shortcuts.
 - **Views are pure read models** in `views.ts`. The web imports their types only.

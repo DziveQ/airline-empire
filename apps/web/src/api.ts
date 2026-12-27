@@ -66,6 +66,7 @@ export type ViewData = {
   alliances: ReturnType<Views['alliances']>;
   operations: ReturnType<Views['operations']>;
   flight: ReturnType<Views['flightDetail']>;
+  aircraftParts: ReturnType<Views['aircraftParts']>;
 };
 export type ViewName = keyof ViewData;
 export type Clock = ReturnType<Views['clock']>;
@@ -104,7 +105,7 @@ export function useGame(): GameCtx {
 }
 
 /** Views that change as flights move (refreshed at most every LIVE_REFRESH_MS). */
-const HOURLY: ViewName[] = ['map', 'dashboard', 'header', 'operations', 'fleet', 'flight'];
+const HOURLY: ViewName[] = ['map', 'dashboard', 'header', 'operations', 'fleet', 'flight', 'aircraftParts'];
 const LIVE_REFRESH_MS = 8000;
 
 export function useView<K extends ViewName>(name: K, arg?: string | number, enabled = true) {

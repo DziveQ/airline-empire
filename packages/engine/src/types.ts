@@ -174,8 +174,10 @@ export interface WorldState {
 export interface QueuedEvent {
   at: number;
   seq: number;
-  kind: 'hour' | 'flight';
+  kind: 'hour' | 'flight' | 'work';
   flightId?: string;
+  /** Aircraft for 'work' (hangar modification) events. */
+  aircraftId?: string;
   phase?: FlightEventPhase;
 }
 
@@ -494,6 +496,16 @@ export interface Aircraft {
   inFlight?: string | null;
   /** Last on-block time, UTC ms. */
   lastOnBlockAt?: number;
+  /** Installed part modifications (ids from data/aircraftMods.ts). */
+  mods?: string[];
+  /** Hangar work in progress. */
+  work?: { optionId: string; airport: string; startAt: number; doneAt: number };
+  /** Engine equivalent flight hours since the last shop visit. */
+  engineWearFH?: number;
+  /** Landing gear cycles since overhaul. */
+  gearCycles?: number;
+  /** Minutes the brakes need to cool after the last landing. */
+  brakeCoolMin?: number;
   /** Rolling 30-day stats, one entry per day flown. */
   perf: { day: number; revenue: Cents; cost: Cents; flights: number; pax: number; hours: number }[];
 }
@@ -578,7 +590,7 @@ export interface FlightInstance {
   /** Turnaround before this departure. */
   turn?: TurnTask[];
   /** Planned flight times and fuel burn (all airlines). */
-  ops?: { airMin: number; taxiOutMin: number; taxiInMin: number; burnKg: number };
+  ops?: { airMin: number; taxiOutMin: number; taxiInMin: number; burnKg: number; lwRatio?: number };
   /** When the aircraft is ready to push back (doors closed), UTC ms. */
   readyAt?: number;
   offload?: { pax: number; cargoKg: number };

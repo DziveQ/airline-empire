@@ -93,6 +93,7 @@ const VIEWS: Record<string, { fn: ViewFn; arg?: 'id' | 'limit' }> = {
   alliances: { fn: views.alliances as ViewFn },
   operations: { fn: views.operations as ViewFn },
   flight: { fn: views.flightDetail as ViewFn, arg: 'id' },
+  aircraftParts: { fn: views.aircraftParts as ViewFn, arg: 'id' },
 };
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {

@@ -16,6 +16,7 @@ import { book, pushNews } from './systems/ledger';
 import { getModifiers, hasCapability } from './systems/modifiers';
 import { generateBookings, referenceFares } from './systems/demand';
 import { runFlightEvent, scheduleNewFlights } from './systems/flights';
+import { completeMod } from './systems/mods';
 import { attemptTakeover } from './systems/corporate';
 import { closeDay, closeMonth, monthlyFinance, dailyFixedCosts, checkSolvency, declareBankruptcy, computeCreditRating } from './systems/finance';
 import { workforceDaily, refreshStaffMarket, executivesMonthly } from './systems/workforce';
@@ -59,6 +60,9 @@ function runEvent(state: WorldState, ev: QueuedEvent): void {
     case 'flight':
       runFlightEvent(state, ev);
       break;
+    case 'work':
+      if (ev.aircraftId) completeMod(state, ev.aircraftId);
+      break;
   }
 }
 
@@ -84,7 +88,7 @@ export function step(state: WorldState): void {
 
 function aircraftStatus(state: WorldState): void {
   for (const ac of Object.values(state.aircraft)) {
-    if (ac.status === 'active' || ac.statusUntilTick > state.tick) continue;
+    if (ac.status === 'active' || ac.statusUntilTick > state.tick || ac.work) continue;
     const wasDelivering = ac.status === 'delivering';
     ac.status = 'active';
     const c = state.companies[ac.companyId];

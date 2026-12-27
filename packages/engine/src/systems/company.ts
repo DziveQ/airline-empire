@@ -163,6 +163,7 @@ export function addAircraft(
     rotations: [],
     loc: opts.base,
     inFlight: null,
+    mods: [],
     perf: [],
   };
   void model;

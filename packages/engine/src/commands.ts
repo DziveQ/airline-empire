@@ -6,7 +6,9 @@
  * Any GameError aborts the command and nothing changes.
  */
 import { TIMING } from './data/timing';
-import { flightById } from './systems/flights';
+import { flightById, cancelReleasedFlights, aircraftCommitted } from './systems/flights';
+import { startMod } from './systems/mods';
+import { MOD_BY_ID } from './data/aircraftMods';
 import { planFlight, flAllowed } from './systems/dispatch';
 import { initialTrack } from './systems/weather';
 import { PERFORMANCE, DISPATCH } from './data/performance';
@@ -80,6 +82,7 @@ export type Command =
   | { type: 'alliance.join'; allianceId: string }
   | { type: 'alliance.leave' }
   | { type: 'flight.dispatch'; flightId: string; costIndex?: number; cruiseFL?: number | null; extraFuelKg?: number }
+  | { type: 'aircraft.modify'; aircraftId: string; optionId: string }
   | { type: 'dispatch.policy'; costIndex?: number; extraFuelMin?: number };
 
 export type CommandResult = { ok: true; message: string; data?: Record<string, unknown> } | { ok: false; error: string };
@@ -739,6 +742,21 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
   'alliance.leave': (state, c) => {
     leaveAlliance(state, c);
     return { ok: true, message: 'You left the alliance.' };
+  },
+
+  'aircraft.modify': (state, c, cmd) => {
+    const ac = state.aircraft[cmd.aircraftId];
+    assert(ac && ac.companyId === c.id, 'Aircraft not found.');
+    const o = MOD_BY_ID[cmd.optionId];
+    assert(o, 'Unknown modification.');
+    const { doneAt, cost } = startMod(state, c, ac, o, aircraftCommitted(state, ac));
+    const cancelled = cancelReleasedFlights(state, c, ac);
+    const hours = Math.round((doneAt - state.now) / 3_600_000);
+    return {
+      ok: true,
+      message: `${o.name} started on ${ac.registration}: grounded for ${hours} h, ${Math.round(cost / 100).toLocaleString('en-US')} USD.${cancelled ? ` ${cancelled} released flight${cancelled === 1 ? '' : 's'} cancelled.` : ''}`,
+      data: { doneAt },
+    };
   },
 
   'flight.dispatch': (state, c, cmd) => {

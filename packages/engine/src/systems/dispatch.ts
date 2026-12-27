@@ -14,6 +14,7 @@ import { PERFORMANCE, DISPATCH, type PerfRow } from '../data/performance';
 import { haversineKm } from '../core/util';
 import { getModifiers, hasCapability } from './modifiers';
 import { aircraftAge } from './fleet';
+import { aircraftPerformance } from './mods';
 import { LAND_MASK_B64 } from '../data/landmask';
 import { weatherAt, routeWindKt, initialTrack, greatCirclePoints, type Weather } from './weather';
 
@@ -302,7 +303,8 @@ function fuelFor(ctx: Ctx, zfwKg: number, withExtra: boolean): FuelPlan & { tow:
  */
 export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, overrides: DispatchOverrides = {}): FlightRelease {
   const m = MODELS[ac.modelId];
-  const p = PERFORMANCE[m.id];
+  // Type figures with this aircraft's modifications and engine wear.
+  const p = aircraftPerformance(ac);
   const mods = getModifiers(state, c);
   const blocks: string[] = [];
   const warnings: string[] = [];
@@ -343,7 +345,7 @@ export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: Fligh
     m,
     p,
     flow: cruiseFlowKgMin(m),
-    burnFactor: (1 + 0.005 * aircraftAge(state, ac)) * (1 - mods.fuelEfficiency) * ciFuelFactor(ci) * levelFactor(fl, optimumFL(m, p, f.distanceKm)),
+    burnFactor: (1 + 0.005 * aircraftAge(state, ac)) * (1 - mods.fuelEfficiency) * ciFuelFactor(ci) * levelFactor(fl, optimumFL(m, p, f.distanceKm)) * p.burnFactor,
     refW: refWeightKg(m, p),
     airMin,
     taxiOutMin,
@@ -355,7 +357,7 @@ export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: Fligh
   };
 
   // Runway-limited weights (take-off distance grows with weight squared, landing distance with weight).
-  const reqTo = m.runwayM * (1 + Math.max(0, depWx.tempC - 15) * DISPATCH.runwayTempFactor);
+  const reqTo = m.runwayM * p.runwayFactor * (1 + Math.max(0, depWx.tempC - 15) * DISPATCH.runwayTempFactor);
   const rwDep = AIRPORTS[f.from].runwayM;
   const rwArr = AIRPORTS[f.to].runwayM;
   const mtow = m.mtowT * 1000;
@@ -378,7 +380,10 @@ export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: Fligh
   const mass = paxMassKg(f.distanceKm);
   const perPax = mass.pax + mass.bag;
   const bookedPax = { ...f.pax };
-  const bookedCargo = Math.round(f.cargoKg);
+  // Cargo beyond the hold (smaller with additional centre tanks) stays behind.
+  const holdCut = Math.max(0, Math.round(f.cargoKg) - Math.round(p.cargoKg));
+  const bookedCargo = Math.round(f.cargoKg) - holdCut;
+  if (holdCut > 0) warnings.push(`Cargo hold holds ${Math.round(p.cargoKg).toLocaleString('en-US')} kg with the installed fuel tanks: ${holdCut.toLocaleString('en-US')} kg of cargo stays behind.`);
   const payloadOf = (pax: CabinConfig, cargo: number) => Math.round(paxCount(pax) * perPax + cargo);
   const check = (payload: number, withExtra: boolean) => {
     const zfw = oew + payload;
@@ -489,7 +494,7 @@ export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: Fligh
       fuelCapacity: p.fuelKg,
       limiting,
     },
-    offload: { pax: offPax, cargoKg: cargoCut },
+    offload: { pax: offPax, cargoKg: cargoCut + holdCut },
     blocks,
     warnings,
     legal: blocks.length === 0,

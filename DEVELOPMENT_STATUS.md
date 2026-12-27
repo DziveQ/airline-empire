@@ -153,6 +153,7 @@ npm run dev
   - Time progression, determinism and save/load continuation.
   - Commercial (`commercial.test.ts`): product effects and refit cost, campaigns, missions, alliances, v1 save upgrade.
   - Flight operations (`flightops.test.ts`): fuel plan arithmetic and reserves, extra fuel adds burn, beyond-tank blocking, MZFW offload (cargo before passengers), take-off-weight limit, short runway, ETOPS (operator and type approval), full phase order and timestamps, cash moves by exactly the flight result at on-block, reactionary delay and task dependencies, ferry of a stranded aircraft, `flight.dispatch` validation and lock after release, v3 to v4 save migration.
+  - Aircraft modifications (`mods.test.ts`): extra centre tanks add fuel and OEW and take hold space, two tanks make an out-of-range sector legal, the engine kit cuts burn, wear raises it and a shop visit restores it, the thrust rating shortens the take-off run and wears engines faster, brake fans and carbon brakes shorten brake cooling and the brakes task gates the doors, unmet requirements are listed and refused, install pays, grounds and completes on time, one hangar slot per aircraft, grounding cancels released flights, catch-up through a hangar job equals minute stepping, the parts view, v4 to v5 save upgrade.
   - Run tests from the repo root (`npm test` or `npx vitest run <file>`). Inside `packages/engine` vitest uses its 5 s default timeout and the long simulations fail falsely.
 - `apps/server/test`: snapshot round trip, newer-format guard, DB save and load with mirrors, command schema validation, password hashing.
 
@@ -166,6 +167,14 @@ All 8 planned phases have a working first version. The game is playable end to e
 4. Run time and watch flights, revenue and charts update live.
 5. Buy or lease aircraft, take loans, research and expand.
 
+v0.6 phase 3, verified on a world seeded 2 days in the past (headless Edge, 1920x1080 and 1366x768):
+- Fleet aircraft page has a "3D view and upgrades" button; the map flight inspector has one too.
+- The 3D view loads the GLB, orbits and zooms; X-ray mode colours the part volumes by condition with a legend; clicking a part (or its row) flies the camera in and opens its panel.
+- Part panel: current stats, each upgrade with before/after values, cost, downtime, engineers, data source and a requirement checklist; locked research links to R&D. Install asked for confirmation, paid, grounded the aircraft and showed the live countdown; the second hangar slot was then reported full.
+- The part volume editor (`?dev` in the URL or `localStorage['ae.dev']='1'`) attaches a move/scale gizmo and shows the JSON to paste.
+- With the model file missing, a clearly labelled placeholder and a note with the source link and the file name to save as are shown.
+- Not checked by hand: hover tooltips and outlines (needs a real mouse; headless capture cannot hover in WebGL reliably).
+
 v0.6 phase 2, verified on a world seeded 2 days in the past through the real server (headless Edge at 1920x1080):
 - Operations boards show phase labels (Boarding, Taxi, Waiting for aircraft, Completed, Cancelled with reason) and open the flight release.
 - The flight release dialog shows the 10-phase timeline with actual times, the release status with delay codes, dispatch (FL, cost index, track, wind, TAS/GS, alternate, ETOPS, METAR-style weather), fuel plan, weights against MZFW/RTOW/RLW and tanks, the turnaround Gantt and the flight economics.
@@ -178,6 +187,15 @@ Verified manually in the browser earlier:
 - Leasing an aircraft from the market.
 
 ## Known bugs and limitations
+
+- **Aircraft upgrades (v0.6 phase 3)**:
+  - Only the A320neo has a 3D model and upgrades. Other types show "No 3D model yet".
+  - The model is a generic low-poly narrowbody ("Airplane" by Poly by Google, CC-BY 3.0), one level of detail, 193 KB. Its main gear is modelled slightly asymmetric; the volumes follow the model.
+  - Upgrade costs, downtimes and most effects are estimates ('e'); the ACT size is a rounded public A321neo figure ('p').
+  - Parts are part of the job's cost, not a separate stock. The hangar slot count is the base maintenance facility level at the airport.
+  - AI airlines do not buy upgrades yet (phase 7).
+  - The landing gear has no overhaul action yet; gear cycles only show condition (phase 4 maintenance).
+  - Hover tooltips use drei `Html`. Putting `Html` inside a Suspense fallback in the Canvas crashed React (removeChild), so the scene has no in-canvas loading text.
 
 - **Flight operations (v0.6 phase 2)**:
   - Performance data in `data/performance.ts` is rounded public figures from memory ('p') or estimates ('e'); none is verified against manufacturer documents yet.
@@ -225,7 +243,7 @@ Verified manually in the browser earlier:
 
 ## Exact next development steps
 
-The owner's real-time spec is the priority. Phases 1 and 2 are done; the owner tests phase 2 before phase 3 starts.
+The owner's real-time spec is the priority. Phases 1 to 3 are done; the owner tests phase 3 before phase 4 starts.
 
 Phase 2 summary (where things live):
 - Flight lifecycle: queue events of kind `'flight'` with a `phase` (plan at STD-120 min for human airlines, release at STD-60, board, offblock, taxi, airborne, landed, onblock, done) in `systems/flights.ts` (`runFlightEvent`). `f.next` guards stale events. Money, wear and stats are booked at on-block; `f.result` keeps the flight's revenue and costs for human airlines.
@@ -235,12 +253,14 @@ Phase 2 summary (where things live):
 - View: `flight` (`views.flightDetail`), shown by `apps/web/src/game/FlightRelease.tsx`; open it anywhere with `openFlightRelease(id)`.
 - Event queue is a binary heap (`core/queue.ts`). Save format v4 (`migrateFlightLifecycle` in `world.ts`).
 
-Phase 3, "an interactive 3D aircraft" (owner spec):
-1. Ask the owner for permission before downloading any model. Propose one free-licensed (commercial use allowed) GLB of the A320neo family or a generic narrowbody, with the source link and licence; record it in ASSETS.md. If downloading is not allowed, give the owner the link and the filename to save as.
-2. Add React Three Fiber (`@react-three/fiber`, `@react-three/drei`) to `apps/web`; lazy-load the scene so three.js stays out of the first bundle.
-3. Part volumes from a JSON file (gear, engines, fuel tanks, wings, cabin) as clickable meshes over the GLB; a panel shows the part's state from the engine.
-4. Engine: per-aircraft upgrades for gear, engines and fuel tanks as commands with costs, downtime and effects that feed `data/performance.ts` values (for example tank capacity, burn factor, MLW). Bump STATE_VERSION and migrate.
-5. Tests for each upgrade's effect on the flight plan; screenshots at 1920x1080 and 1366x768.
+Phase 3 summary (where things live):
+- Upgrade data: `data/aircraftMods.ts` (`MOD_OPTIONS`: id, part group, models, research, requires, cost, downtime, engineers, effects, source 'p'/'e'; `PART_LIFE`, `BRAKE_COOLING`). New research `mod1` (Engine Upgrade Kits) in `data/progression.ts`.
+- System: `systems/mods.ts`: `aircraftPerformance` (used by `planFlight` and flight costs), part wear (`engineWearFH`, `gearCycles`), `brakeCoolingMin`, requirements (`checkMod`: type, configuration, research, cash, spare engineers, hangar slot, aircraft free), `startMod` and `completeMod`. The job is a queue event of kind `'work'`; the aircraft has `work` and status `maintenance` until it ends.
+- Flights: brake cooling after landing is a turnaround task that gates the doors; `aircraft.modify` cancels flights already released (reason 'hangar', compensation due) and is refused while the aircraft is boarding or flying.
+- Command `aircraft.modify`; view `aircraftParts`. Save format v5 (`mods` on every aircraft).
+- Web: `apps/web/src/three/specs/<model>.json` (GLB path, real length, credit, part volumes in model units), `three/specs.ts`, `three/AircraftScene.tsx` (lazy chunk, about 325 KB), `game/AircraftViewer.tsx` (window, part panel, countdown, volume editor). Open it anywhere with `openAircraft3D(aircraftId)`.
+
+Phase 4, "crew, maintenance, disruption and staff automation" (owner spec): agree the detailed scope with the owner first. Natural starting points from phase 3: a gear overhaul and A/C-check flow that reuses the hangar slots and the `'work'` event; crew duty limits replacing the 6 h late-cancel stand-in in `systems/flights.ts`.
 
 Other limits to know about:
 - Mission deadlines, campaign lengths, lease and loan terms and world events still count in real days or months.

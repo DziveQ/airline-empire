@@ -109,6 +109,12 @@ Engine modules map to the requested managers:
 
 Scheduled block = cruise time + airport taxi times (average of both directions) + 12 min airborne allowance + 5 min schedule buffer. Taxi times grow 30% with full congestion. Turnaround tasks are shares of `turnaroundMinutes`; a late inbound aircraft turns in down to 80% of it. Primary delays use IATA codes (81 ATC, 71 departure weather, 89 congestion, 72 destination weather); late aircraft give code 93.
 
+### Aircraft upgrades and part wear (v0.6 phase 3)
+
+`systems/mods.ts` `aircraftPerformance(ac)` starts from `PERFORMANCE[modelId]` and applies installed options from `data/aircraftMods.ts`: OEW, usable fuel and cargo hold changes are added; burn, required runway, engine wear and brake cooling factors multiply; maintenance cost adds a share. Engine deterioration grows linearly to 3% extra burn over the first 5,000 hours since the last shop visit (`PART_LIFE`). Brake cooling after landing = 12 min plus 12 min per tenth of landing weight above 50% of MLW, times 1.3 on runways under 2,500 m and 1.2 above 25 C, times the brake factor; it is a turnaround task before the doors close.
+
+An upgrade needs the right type, any prerequisite option, its research, the money, spare engineers (headcount minus fleet requirement minus engineers already on hangar jobs) and a hangar slot at the aircraft's airport (base maintenance facility level minus jobs there). It grounds the aircraft until a queue event of kind `'work'` completes it, so catching up offline gives the same result.
+
 All gameplay bonuses flow through one **modifier** table per company (`systems/modifiers.ts`).
 Skills, research, upgrades, hub facilities, key staff and workforce quality all contribute numbers such as `fuelEfficiency` or `turnaroundReduction`; formulas read only the combined value. This keeps every bonus measurable and testable.
 

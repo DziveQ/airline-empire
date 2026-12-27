@@ -21,7 +21,7 @@ import { emptyMissionBoard } from './systems/missions';
 import { DEFAULT_PRODUCT } from './data/commercial';
 import { dayOf, HOUR_MS, mondayEpochDay, monthIndexOfDay, msToTick, tickToMs } from './core/time';
 
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
 
 /** Default world start for tests and tools: Monday 5 January 2026 00:00 UTC. */
 export const DEFAULT_START_MS = Date.UTC(2026, 0, 5);
@@ -207,6 +207,9 @@ export function finalizeWorld(state: WorldState): void {
 export function upgradeState(state: WorldState, nowMs: number = DEFAULT_START_MS): WorldState {
   if (state.version < 3) migrateToRealTime(state, nowMs);
   if (state.version < 4) migrateFlightLifecycle(state);
+  // v5: aircraft modifications. New fields are optional; wear counters start from the
+  // aircraft's hours and cycles (see systems/mods.ts) and update after each flight.
+  if (state.version < 5) for (const ac of Object.values(state.aircraft)) ac.mods ??= [];
   for (const a of AIRPORT_LIST) if (!state.airports[a.code]) state.airports[a.code] = newAirportState();
   if (!state.alliances) state.alliances = newAlliances();
   const day = dayOf(state.tick);

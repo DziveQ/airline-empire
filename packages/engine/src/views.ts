@@ -4,12 +4,12 @@
 import { TIMING, levelHours } from './data/timing';
 import { airportTimeZone } from './data/timezones';
 import { CARGO_KINDS, cargoKindBlocker } from './systems/economy';
-import type { Company, WorldState, CabinClass, Route, FlightInstance, LedgerCategory, FeedbackCause } from './types';
+import type { Company, WorldState, CabinClass, Route, FlightInstance, LedgerCategory, FeedbackCause, Aircraft } from './types';
 import { REVENUE_CATEGORIES } from './types';
 import { AIRPORTS, AIRPORT_LIST } from './data/airports';
 import { COUNTRIES, REGIONS } from './data/countries';
 import { MODELS, AIRCRAFT_MODELS, totalSeats } from './data/aircraft';
-import { TECHS, SKILLS, UPGRADES, FACILITIES, CAPABILITY_LABELS, facilityCost, skillCost, type FacilityId } from './data/progression';
+import { TECHS, TECH_BY_ID, SKILLS, UPGRADES, FACILITIES, CAPABILITY_LABELS, facilityCost, skillCost, type FacilityId } from './data/progression';
 import { dayOf, hourOf, formatDate, toDate, MINUTES_PER_WEEK, monthLabel , tickToMs } from './core/time';
 import { cents } from './core/money';
 import { getModifiers, getCapabilities } from './systems/modifiers';
@@ -18,8 +18,11 @@ import { requirements, CATEGORIES, CATEGORY_INFO, annualSalary, TRAINING_COST_PE
 import { ACHIEVEMENTS, xpForLevel, maxBases, researchPointsPerHour, researchSlots, skillSlots } from './systems/progression';
 import { aircraftAge, marketValue, newPrice, leaseQuote, deliveryHours, lessorDeliveryHours, cCheckDue, marketValueFor } from './systems/fleet';
 import { turnaroundMinutes, rotationTiming, weeklyBusyMinutes, weeklyCapMinutes, weeklyBlockHours, gateCapacityPerDay, baseDeparturesByDay, slotUtilization } from './systems/schedule';
-import { breakdownProbability, flightCosts, turnaroundPlan } from './systems/flights';
-import { GameError } from './core/util';
+import { breakdownProbability, flightCosts, turnaroundPlan, aircraftCommitted } from './systems/flights';
+import { aircraftPerformance, brakeCoolingMin, checkMod, engineHours, gearCycles, modCost, modsForModel, spareEngineers, PART_GROUPS } from './systems/mods';
+import { MOD_BY_ID, PART_LIFE, type PartGroup } from './data/aircraftMods';
+import { cruiseFlowKgMin } from './systems/dispatch';
+import { GameError, clamp } from './core/util';
 import { planFlight } from './systems/dispatch';
 import { PERFORMANCE, DISPATCH, FLIGHT_TIMING } from './data/performance';
 import { baseOpenCost, routeOpenCost, POSITIONING_LABEL, STARTING_PACKAGES } from './systems/company';
@@ -1116,5 +1119,105 @@ export function flightDetail(state: WorldState, cid: string, flightId: string) {
       finalReserveMin: DISPATCH.finalReserveMin,
       lateMin: DISPATCH.lateMin,
     },
+  };
+}
+
+// ------------------------------------------------------------------ Aircraft parts (3D view)
+
+type PartStat = { key: string; label: string; value: number; unit: string; better: 'lower' | 'higher' | 'none' };
+
+/** Numbers shown for a part group; the same list gives before/after for an option. */
+function partStats(state: WorldState, ac: Aircraft, part: PartGroup): PartStat[] {
+  const p = aircraftPerformance(ac);
+  const m = MODELS[ac.modelId];
+  if (part === 'gear') {
+    return [
+      { key: 'cycles', label: 'Cycles since gear overhaul', value: Math.round(gearCycles(ac)), unit: `/ ${PART_LIFE.gearOverhaulCycles.toLocaleString('en-US')}`, better: 'lower' },
+      { key: 'cool', label: 'Brake cooling after a heavy landing', value: brakeCoolingMin(ac, 0.95, 3000, 15), unit: 'min', better: 'lower' },
+      { key: 'oew', label: 'Operating empty weight', value: Math.round(p.oewT * 1000), unit: 'kg', better: 'lower' },
+      { key: 'maint', label: 'Maintenance cost per flight', value: Math.round(p.maintenance * 1000) / 10, unit: '% vs standard', better: 'lower' },
+    ];
+  }
+  if (part === 'engine') {
+    return [
+      { key: 'hours', label: 'Hours since shop visit', value: Math.round(engineHours(ac)), unit: `/ ${PART_LIFE.engineShopVisitFH.toLocaleString('en-US')}`, better: 'lower' },
+      { key: 'burn', label: 'Fuel burn vs new standard engines', value: Math.round((p.burnFactor - 1) * 1000) / 10, unit: '%', better: 'lower' },
+      { key: 'runway', label: 'Take-off runway needed (MTOW, 15 C)', value: Math.round(m.runwayM * p.runwayFactor), unit: 'm', better: 'lower' },
+      { key: 'wear', label: 'Engine wear rate', value: Math.round(p.wearFactor * 100), unit: '% of standard', better: 'lower' },
+    ];
+  }
+  return [
+    { key: 'fuel', label: 'Usable fuel', value: Math.round(p.fuelKg), unit: 'kg', better: 'higher' },
+    { key: 'cargo', label: 'Cargo hold capacity', value: Math.round(p.cargoKg), unit: 'kg', better: 'higher' },
+    { key: 'oew', label: 'Operating empty weight', value: Math.round(p.oewT * 1000), unit: 'kg', better: 'lower' },
+    { key: 'endurance', label: 'Endurance with full tanks (cruise)', value: Math.round((p.fuelKg / (cruiseFlowKgMin(m) * p.burnFactor)) / 6) / 10, unit: 'h', better: 'higher' },
+  ];
+}
+
+function partCondition(ac: Aircraft, part: PartGroup): number | null {
+  if (part === 'engine') return clamp(1 - engineHours(ac) / PART_LIFE.engineShopVisitFH, 0, 1);
+  if (part === 'gear') return clamp(1 - gearCycles(ac) / PART_LIFE.gearOverhaulCycles, 0, 1);
+  return null;
+}
+
+/** Parts, condition, installed modifications and options for one aircraft. */
+export function aircraftParts(state: WorldState, cid: string, aircraftId: string) {
+  const c = state.companies[cid];
+  const ac = state.aircraft[aircraftId];
+  if (!c || !ac || ac.companyId !== cid) throw new GameError('Aircraft not found.');
+  const options = modsForModel(ac.modelId);
+  const installed = ac.mods ?? [];
+  const committed = aircraftCommitted(state, ac);
+  const work = ac.work ? { ...ac.work, name: MOD_BY_ID[ac.work.optionId]?.name ?? ac.work.optionId, part: MOD_BY_ID[ac.work.optionId]?.part ?? null } : null;
+  return {
+    id: ac.id,
+    registration: ac.registration,
+    modelId: ac.modelId,
+    model: MODELS[ac.modelId].name,
+    color: c.color,
+    status: ac.status,
+    location: ac.inFlight ? null : ac.loc ?? ac.base,
+    inFlight: !!ac.inFlight,
+    flightHours: Math.round(ac.flightHours),
+    cycles: ac.cycles,
+    work,
+    supported: options.length > 0,
+    engineers: { spare: Math.max(0, spareEngineers(state, c)), headcount: c.workforce.engineers.headcount },
+    parts: PART_GROUPS.map((g) => {
+      const stats = partStats(state, ac, g.id);
+      const mine = options.filter((o) => o.part === g.id);
+      return {
+        id: g.id,
+        label: g.label,
+        condition: partCondition(ac, g.id),
+        level: 1 + mine.filter((o) => installed.includes(o.id)).length,
+        maxLevel: 1 + mine.filter((o) => !o.effects.resetEngine).length,
+        installed: mine.filter((o) => installed.includes(o.id)).map((o) => o.name),
+        stats,
+        options: mine.map((o) => {
+          const trial: Aircraft = o.effects.resetEngine ? { ...ac, engineWearFH: 0 } : { ...ac, mods: [...installed, o.id] };
+          const after = partStats(state, trial, g.id);
+          const chk = checkMod(state, c, ac, o, committed);
+          const tech = o.research ? TECH_BY_ID[o.research] : null;
+          return {
+            id: o.id,
+            name: o.name,
+            description: o.description,
+            service: !!o.effects.resetEngine,
+            installed: !o.effects.resetEngine && installed.includes(o.id),
+            inProgress: ac.work?.optionId === o.id,
+            cost: modCost(state, o),
+            downtimeHours: o.downtimeHours,
+            engineers: o.engineers,
+            research: tech ? { id: tech.id, name: tech.name, done: c.research.completed.includes(tech.id) } : null,
+            changes: stats.map((s, i) => ({ label: s.label, unit: s.unit, before: s.value, after: after[i].value, better: s.better })).filter((x) => x.before !== x.after),
+            requirements: chk.requirements,
+            canInstall: chk.ok,
+            src: o.src,
+            note: o.note,
+          };
+        }),
+      };
+    }),
   };
 }

@@ -20,6 +20,7 @@ import { weatherAt } from './weather';
 import { turnaroundMinutes, blockMinutes } from './schedule';
 
 import { pushNews } from './ledger';
+import { addPartWear, aircraftPerformance, brakeCoolingMin } from './mods';
 import { MODELS } from '../data/aircraft';
 import { AIRPORTS } from '../data/airports';
 import { cents, type Cents } from '../core/money';
@@ -76,6 +77,8 @@ export function flightCosts(
   cargoKg: number,
   /** Planned burn from the flight's dispatch plan; estimated when absent. */
   burnKg?: number,
+  /** Maintenance cost change from aircraft modifications (fraction). */
+  maintExtra = 0,
 ): FlightCosts {
   const m = MODELS[modelId];
   const mods = getModifiers(state, c);
@@ -107,7 +110,7 @@ export function flightCosts(
   const maintenance = cents(
     m.maintPerHour * MAINT_COST_FACTOR * (blockMin / 60) * (1 + 0.035 * ageYears) * (1 + (100 - condition) / 200) *
       (1 - mods.maintenanceCost) * (1 - 0.04 * hangar) * (POLICY_COST[c.maintenancePolicy] ?? 1) *
-      state.economy.maintenanceCostIndex * infl * 100,
+      state.economy.maintenanceCostIndex * (1 + maintExtra) * infl * 100,
   );
   const total = fuel + carbon + airportFees + navigation + handling + catering + maintenance;
   return { fuelKg, fuel, carbon, airportFees, navigation, handling, catering, maintenance, total };
@@ -162,7 +165,7 @@ function addFeedback(c: Company, cause: FeedbackCause, points: number): void {
 
 const MIN = 60_000;
 
-export type CancelReason = 'crew' | 'tech' | 'closed' | 'strike' | 'airportStrike' | 'grounded' | 'maintenance' | 'dispatch' | 'position' | 'delay';
+export type CancelReason = 'crew' | 'tech' | 'closed' | 'strike' | 'airportStrike' | 'grounded' | 'maintenance' | 'dispatch' | 'position' | 'delay' | 'hangar';
 
 const CANCEL_TEXT: Record<CancelReason, string> = {
   crew: 'No crew available',
@@ -175,6 +178,7 @@ const CANCEL_TEXT: Record<CancelReason, string> = {
   dispatch: 'Not released by dispatch',
   position: 'Aircraft not at the departure airport',
   delay: `Delay over ${FLIGHT_TIMING.maxDelayMin / 60} h`,
+  hangar: 'Aircraft taken into the hangar at short notice',
 };
 
 /** EU261-style compensation per passenger by distance (USD), before the 50% claim rate. */
@@ -194,7 +198,7 @@ function cancel(state: WorldState, c: Company, f: FlightInstance, reason: Cancel
   // Regulatory compensation applies to short-notice, airline-caused
   // cancellations. Planned maintenance and recalls are rebooked in advance;
   // weather and airport strikes are extraordinary circumstances.
-  const liable = reason === 'crew' || reason === 'tech' || reason === 'strike' || reason === 'dispatch' || reason === 'position' || reason === 'delay';
+  const liable = reason === 'crew' || reason === 'tech' || reason === 'strike' || reason === 'dispatch' || reason === 'position' || reason === 'delay' || reason === 'hangar';
   if (liable && paxTotal > 0) book(c, 'compensation', -cents(paxTotal * compensationPerPax(f.distanceKm) * 0.5 * state.economy.inflationIndex * 100));
   c.todayStats.cancelled += 1;
   c.stats.cancelled += 1;
@@ -205,6 +209,23 @@ function cancel(state: WorldState, c: Company, f: FlightInstance, reason: Cancel
   f.revenue = 0;
   f.cargoRevenue = 0;
   f.ancillary = 0;
+}
+
+/** Cancel the aircraft's released flights: it is going into the hangar. */
+export function cancelReleasedFlights(state: WorldState, c: Company, ac: Aircraft): number {
+  let n = 0;
+  for (const f of flightsOfAircraft(state, ac.id)) {
+    if (f.phase === 'released') {
+      cancel(state, c, f, 'hangar');
+      n++;
+    }
+  }
+  return n;
+}
+
+/** True while passengers board or the aircraft is moving for one of its flights. */
+export function aircraftCommitted(state: WorldState, ac: Aircraft): boolean {
+  return flightsOfAircraft(state, ac.id).some((f) => f.phase === 'boarding' || f.phase === 'offblock' || f.phase === 'taxi');
 }
 
 // ------------------------------------------------------------------ Lookups
@@ -276,7 +297,7 @@ export function runFlightEvent(state: WorldState, ev: QueuedEvent): void {
       // The draft plan is for the player to review and edit; AI airlines go straight to the release check.
       if (!c.isAI) {
         const rel = planFlight(state, c, ac, f, f.dispatch);
-        f.ops = { airMin: rel.airMin, taxiOutMin: rel.taxiOutMin, taxiInMin: rel.taxiInMin, burnKg: rel.fuel.burn };
+        f.ops = { airMin: rel.airMin, taxiOutMin: rel.taxiOutMin, taxiInMin: rel.taxiInMin, burnKg: rel.fuel.burn, lwRatio: rel.weights.lw / rel.weights.mlw };
         f.release = rel;
       }
       f.phase = 'planned';
@@ -327,6 +348,7 @@ export function runFlightEvent(state: WorldState, ev: QueuedEvent): void {
       ac.inFlight = null;
       ac.loc = f.to;
       ac.lastOnBlockAt = now;
+      ac.brakeCoolMin = brakeCoolingMin(ac, f.ops?.lwRatio ?? 0.85, AIRPORTS[f.to].runwayM, weatherAt(state, f.to, now).tempC);
       completeFlight(state, c, ac, f);
       f.phase = 'turnaround';
       f.times.turnaround = now;
@@ -443,6 +465,8 @@ function ferryAircraft(state: WorldState, c: Company, ac: Aircraft, to: string):
   const block = blockMinutes(km, m, from, to);
   ac.flightHours += block / 60;
   ac.cycles += 1;
+  addPartWear(ac, block / 60);
+  ac.brakeCoolMin = brakeCoolingMin(ac, 0.75, AIRPORTS[to].runwayM, weatherAt(state, to, state.now).tempC);
   ac.loc = to;
   ac.lastOnBlockAt = state.now + block * MIN;
   if (!c.isAI) pushNews(state, { category: 'company', headline: `Ferry flight ${ac.registration} ${from}-${to}`, body: `Operations positioned the aircraft empty for its next departure (${Math.round(block)} min, about ${Math.round((fuel + fees) / 100).toLocaleString('en-US')} USD).`, companyId: c.id, private: true });
@@ -489,6 +513,8 @@ export function turnaroundPlan(state: WorldState, c: Company, ac: Aircraft, f: F
     tasks.push({ key, label, start, end: start + Math.round(share * T * k) * MIN, after });
   };
   const doorsShare = 0.05;
+  // Brakes must cool after landing before the next take-off (not compressible).
+  if (fromArrival && (ac.brakeCoolMin ?? 0) > 0) tasks.push({ key: 'brakes', label: 'Brake cooling', start: anchor, end: anchor + (ac.brakeCoolMin ?? 0) * MIN, after: [] });
   const wide = m.category === 'widebody' || m.category === 'jumbo';
   // Planned winter operations: de-icing is scheduled so it ends at departure time.
   const deiceMin = needsDeicing(state, f.from, f.std) ? (wide ? 15 : 10) : 0;
@@ -512,7 +538,7 @@ export function turnaroundPlan(state: WorldState, c: Company, ac: Aircraft, f: F
     add('board', 'Boarding', 0.4, ['clean', 'cater'], f.std - (boardMin + Math.round(doorsShare * T * k) + deiceMin) * MIN);
     lastKeys = ['board', 'fuel', 'load'];
   }
-  add('doors', 'Doors closed, paperwork', doorsShare, lastKeys);
+  add('doors', 'Doors closed, paperwork', doorsShare, tasks.some((t) => t.key === 'brakes') ? [...lastKeys, 'brakes'] : lastKeys);
   if (deiceMin > 0) {
     const start = end('doors');
     tasks.push({ key: 'deice', label: 'De-icing', start, end: start + deiceMin * MIN, after: ['doors'] });
@@ -581,7 +607,7 @@ function completeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
   const day = dayOf(state.tick);
   const age = aircraftAge(state, ac);
   const seatsTotal = f.seats.F + f.seats.J + f.seats.Y;
-  const costs = flightCosts(state, c, ac.modelId, age, ac.condition, f.from, f.to, f.distanceKm, f.blockMin, f.pax, seatsTotal, f.cargoKg, f.ops?.burnKg);
+  const costs = flightCosts(state, c, ac.modelId, age, ac.condition, f.from, f.to, f.distanceKm, f.blockMin, f.pax, seatsTotal, f.cargoKg, f.ops?.burnKg, aircraftPerformance(ac).maintenance);
   const paxTotal = f.pax.F + f.pax.J + f.pax.Y;
 
   // Arrival delay over 3 hours: EU261-style compensation (50% claim rate assumed).
@@ -616,6 +642,7 @@ function completeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
   const hours = blockMin / 60;
   ac.flightHours += hours;
   ac.cycles += 1;
+  addPartWear(ac, hours);
   ac.hoursSinceA += hours;
   ac.hoursSinceC += hours;
   const wear = 0.012 * hours * (1 + age / 25) * (POLICY_WEAR[c.maintenancePolicy] ?? 1) * (1 - mods.maintenanceCost * 0.5);
