@@ -93,6 +93,18 @@ npm run dev
 - Interactive world map: a dark navy theme. Own routes are colored by 7-day profit, competitors are grey and planned routes are dashed. Live aircraft show their heading and flown track. Layers: competitors, all airports, live flights, congestion and demand. Clicking a route or airport opens a detail panel. The map frames your own network on load. A "Globe" toggle shows the same data on a three.js globe (`game/Globe3D.tsx`).
 - Fleet: livery cards (SVG `AircraftArt`) with live position, specs, condition and utilization. Filters cover manufacturer, category, status, ownership and search, with sorting and a table toggle. The aircraft detail page has a hero with large livery art.
 - Airport detail: a hero with a schematic aerial layout (`AirportArt`, labeled schematic), airline share bars and demand bars.
+- UI overhaul phase 2 (visual content, done):
+  - News is a newspaper ("The Air Transport Gazette"): masthead, lead story, dated sections in columns, a Markets box from the live economy and a "Your airline" column of private notices.
+  - Competitors: profile cards with logos, a selected-airline hero with key figures, industry comparisons and its network on the map (`MapCanvas tintCompetitors`), plus a league table.
+  - Finance: KPI tiles with sparklines, this month's revenue mix and cost structure donuts, and a capital-structure bar.
+  - Employees: a staffing coverage board (roster, trainees, required line, morale, skill, fatigue).
+  - Cargo: a contract-lane map and belly cargo by route.
+  - Market: new aircraft as livery cards with manufacturer filter and sorting (size, price, range, fuel per seat), a table toggle, and side-by-side comparison of up to four models (best value per row in green).
+  - Hubs: summary KPIs, a schematic airport layout per base, and facility cards that show built, empty and under-construction states.
+  - Statistics: KPI tiles with 60-day trend lines and the shared chart colors.
+  - Missions: a kicker label with the mission type.
+  - Alliances: member logos and one map of every alliance's combined network in its alliance color.
+  - Research: a technology tree (lanes by category, columns by prerequisite depth, connector lines, selection highlights the chain) beside a detail card. The old list stays as "By category".
 - Route detail: a hero with a framed route map and block time, a direct-cost breakdown for the last 30 days (fuel and carbon, airport and navigation fees, maintenance, catering), and a demand-by-segment chart. The breakdown uses new optional `RouteDayStat` fields (`fuel`, `fees`, `service`, `maint`). They are empty for days before v0.3, and no save version bump was needed.
 - The acquire dialog shows a small procedural 3D model of the aircraft in the airline's color (`game/Aircraft3D.tsx`).
 - Route planner with live estimates (demand by segment, expected load factor, break-even, weekly P&L, competition). Route detail with pricing, aircraft assignment and history charts.
@@ -141,6 +153,7 @@ Verified manually in the browser this session:
 - **npm audit**: 4 high-severity advisories in `effect` and `deepmerge-ts`. These are transitive dependencies of the Prisma CLI tooling, not used at runtime by the game.
 - **Multiplayer**: the data model and API support several human companies in one world, but there is no UI yet to invite or join another player's world.
 - **Mobile**: the UI is built for desktop widths (1280 px and up).
+- **Cargo contract offers**: the offers list can show contracts whose expiry date is already in the past. Check how `expiresDay` is set and pruned in the engine.
 - **Hot reload noise**: after Vite hot-reloads `api.ts`, the console can show one stale "Cannot read properties of null (reading 'close')" error from the old module. A full reload clears it.
 
 ## Remaining tasks
@@ -154,7 +167,7 @@ Verified manually in the browser this session:
 3. Trim the snapshot: cap or compact old daily history (monthly aggregates are already kept) and per-aircraft performance arrays.
 4. Code-split the web bundle: lazy-load the map, the 3D components and the chart-heavy sections.
 5. UI overhaul phases 2 to 4 (owner spec "Major UI/UX Overhaul & Content Expansion"):
-   - Phase 2, visual content: News as a newspaper layout, Competitor profiles with logos and network maps, Market comparison views, a Finance redesign, Employee and Cargo dashboards, R&D as a visual tree.
+   - Phase 2, visual content: done. Upgrades kept its existing card layout.
    - Phase 3, gameplay: only systems that really exist in the engine. Do not add visuals that imply missing features.
    - Phase 4, polish: motion, empty states, keyboard shortcuts.
 6. UI polish:
@@ -176,7 +189,7 @@ Verified manually in the browser this session:
 3. Snapshot size: in `systems/finance.ts` `closeDay`, keep at most 400 daily history entries per company and 60 `perf` entries per aircraft. Check that the views still have enough data.
 4. Multiplayer: add `POST /api/worlds/:id/join` (an invite code stored on World), a join form in the lobby, and the company setup step for the joining player.
 5. Code splitting: wrap `WorldMap`, `Statistics` and `Finance` in `React.lazy` in `apps/web/src/game/Shell.tsx`.
-6. UI overhaul phase 2: start with News (newspaper layout from the existing `news` view) and Competitors (use `AirlineLogo` and a `MapCanvas` filtered to one airline). Reuse `Kpi`, `Donut`, `Meter` and the `.hero` band. Screenshot each section at 1440x900 with a seeded world before you finish.
+6. UI overhaul phase 3 (gameplay): agree the scope with the owner first. Add only systems the engine really runs, and show each new system in the UI only once it works. Reuse `Kpi`, `Donut`, `Meter` and the `.hero` band. Screenshot each section at 1440x900 with a seeded world before you finish.
 
 ## Switching to PostgreSQL
 

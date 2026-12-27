@@ -70,6 +70,8 @@ export interface MapCanvasProps {
   legend?: boolean;
   /** Airport codes to frame once, when they first become available. */
   fitTo?: string[];
+  /** Draw competitor routes in their airline's color (single-airline network view). */
+  tintCompetitors?: boolean;
 }
 
 const PLANE = 'M 6 0 L 1.4 -0.9 L -0.6 -5 L -1.8 -5 L -0.6 -0.9 L -3.4 -0.8 L -4.6 -2.2 L -5.4 -2.2 L -4.6 0 L -5.4 2.2 L -4.6 2.2 L -3.4 0.8 L -0.6 0.9 L -1.8 5 L -0.6 5 L 1.4 0.9 Z';
@@ -81,7 +83,7 @@ function congestionColor(u: number): string {
   return '#34c27a';
 }
 
-export function MapCanvas({ airports, map, showCompetitors = true, showAllAirports = true, layers, selected, onSelect, selectedRoute, onSelectRoute, highlight = [], height = 'h-[560px]', overlay, legend = true, fitTo }: MapCanvasProps) {
+export function MapCanvas({ airports, map, showCompetitors = true, showAllAirports = true, layers, selected, onSelect, selectedRoute, onSelectRoute, highlight = [], height = 'h-[560px]', overlay, legend = true, fitTo, tintCompetitors = false }: MapCanvasProps) {
   const L: MapLayers = layers ?? { ...DEFAULT_LAYERS, competitorRoutes: showCompetitors, allAirports: showAllAirports };
   const [t, setT] = useState({ k: 1, x: 0, y: 0 });
   const fitted = useRef(false);
@@ -251,7 +253,7 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
           {routeLines
             .filter((l) => !l.r.own)
             .map((l) => (
-              <path key={l.r.id} d={l.d} fill="none" stroke={selectedRoute === l.r.id ? '#c9d6e6' : MAP.competitor} strokeOpacity={selectedRoute === l.r.id ? 0.9 : 0.28} strokeWidth={(selectedRoute === l.r.id ? 1.6 : 0.7) / t.k} pointerEvents="none" />
+              <path key={l.r.id} d={l.d} fill="none" stroke={selectedRoute === l.r.id ? '#c9d6e6' : tintCompetitors ? l.r.color : MAP.competitor} strokeOpacity={selectedRoute === l.r.id || tintCompetitors ? 0.9 : 0.28} strokeWidth={(selectedRoute === l.r.id ? 1.6 : tintCompetitors ? 1.3 : 0.7) / t.k} pointerEvents="none" />
             ))}
           {/* Own routes */}
           {routeLines

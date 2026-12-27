@@ -34,6 +34,7 @@ export function Employees() {
         <Stat label="Crew cancellation rate" value={pct(data.ops.crewCancelRate, 1)} tone={data.ops.crewCancelRate > 0.01 ? 'text-bad' : 'text-good'} />
         <Stat label="Understaffed categories" value={short.length} tone={short.length ? 'text-warn' : 'text-good'} sub={short.map((s) => s.label).join(', ') || 'none'} />
       </div>
+      <StaffingBoard cats={data.categories} />
       <Tabs
         value={tab}
         onChange={setTab}
@@ -222,5 +223,41 @@ function Executives({ data }: { data: ViewData['employees'] }) {
         </table>
       </Card>
     </div>
+  );
+}
+
+/** Coverage per staff category: staff on the roster, trainees in the pipeline, and the requirement line. */
+function StaffingBoard({ cats }: { cats: ViewData['employees']['categories'] }) {
+  return (
+    <Card title="Staffing coverage" actions={<span className="text-xs text-ink-3">Bar: on roster, in training. Line: required by schedule.</span>}>
+      <div className="grid gap-x-6 gap-y-2.5 md:grid-cols-2 xl:grid-cols-3">
+        {cats.map((c) => {
+          const max = Math.max(1, c.required, c.headcount + c.pipeline) * 1.1;
+          const ok = c.headcount >= c.required;
+          const covered = c.headcount + c.pipeline >= c.required;
+          return (
+            <div key={c.id}>
+              <div className="flex items-baseline justify-between text-sm">
+                <span className="font-medium">{c.label}</span>
+                <span className={`tabular-nums text-xs ${ok ? 'text-ink-3' : covered ? 'text-warn' : 'text-bad'}`}>
+                  {num(c.headcount)}
+                  {c.pipeline ? ` + ${num(c.pipeline)}` : ''} / {num(c.required)}
+                </span>
+              </div>
+              <div className="relative h-[10px] mt-1 rounded-[3px] bg-head overflow-hidden">
+                <div className="absolute inset-y-0 left-0" style={{ width: `${(c.headcount / max) * 100}%`, background: ok ? 'var(--color-good)' : covered ? 'var(--color-warn)' : 'var(--color-bad)' }} />
+                <div className="absolute inset-y-0 opacity-40" style={{ left: `${(c.headcount / max) * 100}%`, width: `${(c.pipeline / max) * 100}%`, background: 'var(--color-accent)' }} />
+                <div className="absolute inset-y-[-2px] w-[2px] bg-ink" style={{ left: `${(c.required / max) * 100}%` }} />
+              </div>
+              <div className="flex justify-between text-[11px] text-ink-4 mt-0.5">
+                <span>Morale {num(c.morale)}</span>
+                <span>Skill {num(c.skill)}</span>
+                <span>Fatigue {num(c.fatigue)}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }

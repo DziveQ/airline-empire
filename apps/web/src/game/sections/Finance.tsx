@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useCommand, useView, type ViewData } from '../../api';
 import { money, pct, tone, CATEGORY_LABEL } from '../../format';
-import { Card, PageHeader, Spinner, Stat, KV, Tabs, MoneyArea, Field, ConfirmButton, Empty } from '../../ui';
+import { Card, PageHeader, Spinner, KV, Tabs, MoneyArea, Field, ConfirmButton, Empty, Kpi, Donut, SectionLabel, C, CHART_COLORS } from '../../ui';
 
 const REVENUE = ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'];
 
@@ -14,14 +14,14 @@ export function Finance() {
     <div className="space-y-2">
       <PageHeader title="Finance" subtitle={`Credit rating ${data.creditRating} · all figures in USD`} />
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2">
-        <Stat label="Cash" value={money(data.cash)} tone={data.cash < 0 ? 'text-bad' : undefined} />
-        <Stat label="Equity" value={money(data.balance.equity)} tone={tone(data.balance.equity)} />
-        <Stat label="Revenue 30d" value={money(k.revenue30)} />
-        <Stat label="EBITDA 30d" value={money(k.ebitda30, { sign: true })} tone={tone(k.ebitda30)} />
-        <Stat label="Operating margin" value={pct(k.operatingMargin, 1)} tone={tone(k.operatingMargin)} />
-        <Stat label="RASK / CASK" value={`${k.rask.toFixed(2)}¢ / ${k.cask.toFixed(2)}¢`} tone={k.rask >= k.cask ? 'text-good' : 'text-bad'} sub="per seat-km" />
-        <Stat label="Yield" value={`${k.yield.toFixed(2)}¢`} sub="revenue per RPK" />
-        <Stat label="Load factor 30d" value={pct(k.loadFactor, 1)} />
+        <Kpi label="Cash" value={money(data.cash)} tone={data.cash < 0 ? 'text-bad' : undefined} trend={data.daily.map((x) => x.cash)} trendColor={C.cash} />
+        <Kpi label="Equity" value={money(data.balance.equity)} tone={tone(data.balance.equity)} sub={`Valuation ${money(data.valuation)}`} />
+        <Kpi label="Revenue 30d" value={money(k.revenue30)} trend={data.daily.slice(-30).map((x) => x.revenue)} trendColor={C.revenue} />
+        <Kpi label="EBITDA 30d" value={money(k.ebitda30, { sign: true })} tone={tone(k.ebitda30)} trend={data.daily.slice(-30).map((x) => x.operating)} trendColor={C.profit} />
+        <Kpi label="Operating margin" value={pct(k.operatingMargin, 1)} tone={tone(k.operatingMargin)} sub="last 30 days" />
+        <Kpi label="RASK / CASK" value={`${k.rask.toFixed(2)} / ${k.cask.toFixed(2)}¢`} tone={k.rask >= k.cask ? 'text-good' : 'text-bad'} sub="per seat-km" />
+        <Kpi label="Yield" value={`${k.yield.toFixed(2)}¢`} sub="revenue per RPK" />
+        <Kpi label="Load factor 30d" value={pct(k.loadFactor, 1)} sub={`Net 365d ${money(k.netAnnual, { sign: true })}`} />
       </div>
       <Tabs
         value={tab}
@@ -43,10 +43,91 @@ export function Finance() {
 
 type F = ViewData['finance'];
 
+/** Proportional bar of the balance sheet: assets on one side, liabilities and equity on the other. */
+function BalanceBars({ b }: { b: F['balance'] }) {
+  const assets = [
+    { label: 'Cash', value: Math.max(0, b.cash), color: C.cash },
+    { label: 'Aircraft', value: b.aircraftBook, color: C.fleet },
+    { label: 'Infrastructure', value: b.infrastructure, color: '#6b7685' },
+    { label: 'Deposits', value: b.deposits, color: '#4f86c0' },
+  ].filter((x) => x.value > 0);
+  const claims = [
+    { label: 'Loans', value: b.loans, color: '#c98a12' },
+    { label: 'Finance leases', value: b.financeLeases, color: '#d0681e' },
+    { label: 'Overdraft', value: b.overdraft, color: C.expenses },
+    { label: 'Equity', value: Math.max(0, b.equity), color: C.profit },
+  ].filter((x) => x.value > 0);
+  const total = Math.max(1, assets.reduce((s, x) => s + x.value, 0), claims.reduce((s, x) => s + x.value, 0));
+  const Row = ({ title, items }: { title: string; items: typeof assets }) => (
+    <div>
+      <div className="micro mb-1">{title}</div>
+      <div className="flex h-[22px] rounded-[4px] overflow-hidden bg-head">
+        {items.map((x) => (
+          <div key={x.label} title={`${x.label}: ${money(x.value)}`} style={{ width: `${(x.value / total) * 100}%`, background: x.color }} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-xs text-ink-3">
+        {items.map((x) => (
+          <span key={x.label} className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-[2px]" style={{ background: x.color }} />
+            {x.label} <span className="tabular-nums text-ink-2">{money(x.value)}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <Row title="Assets" items={assets} />
+      <Row title="Liabilities and equity" items={claims} />
+    </div>
+  );
+}
+
+function MonthMix({ d }: { d: F }) {
+  const by = d.currentMonth.byCategory as Record<string, number>;
+  const rev = Object.entries(by)
+    .filter(([k, v]) => REVENUE.includes(k) && v > 0)
+    .map(([k, v], i) => ({ label: CATEGORY_LABEL[k] ?? k, value: v, color: CHART_COLORS[i] }));
+  const cost = Object.entries(by)
+    .filter(([k, v]) => !REVENUE.includes(k) && v < 0)
+    .map(([k, v]) => ({ label: CATEGORY_LABEL[k] ?? k, value: -v }))
+    .sort((a, b) => b.value - a.value);
+  const top = cost.slice(0, 6).map((x, i) => ({ ...x, color: CHART_COLORS[(i + 2) % CHART_COLORS.length] }));
+  const rest = cost.slice(6).reduce((s, x) => s + x.value, 0);
+  if (rest > 0) top.push({ label: 'Other', value: rest, color: '#8a919b' });
+  const revTotal = rev.reduce((s, x) => s + x.value, 0);
+  const costTotal = cost.reduce((s, x) => s + x.value, 0);
+  return (
+    <Card title="This month so far">
+      {revTotal + costTotal === 0 ? (
+        <Empty>No income or costs booked this month yet.</Empty>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <SectionLabel>Revenue mix</SectionLabel>
+            <Donut data={rev} height={130} centerValue={money(revTotal)} centerLabel="Revenue" />
+          </div>
+          <div>
+            <SectionLabel>Cost structure</SectionLabel>
+            <Donut data={top} height={130} centerValue={money(costTotal)} centerLabel="Costs" />
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function OverviewTab({ d }: { d: F }) {
   const b = d.balance;
   return (
     <div className="grid gap-2 xl:grid-cols-3">
+      <div className="xl:col-span-2">
+        <MonthMix d={d} />
+      </div>
+      <Card title="Capital structure">
+        <BalanceBars b={b} />
+      </Card>
       <Card title="Daily profit & operating result (90 days)" className="xl:col-span-2">
         {d.daily.length < 2 ? (
           <Empty>Not enough history yet.</Empty>
@@ -54,8 +135,8 @@ function OverviewTab({ d }: { d: F }) {
           <MoneyArea
             data={d.daily}
             series={[
-              { key: 'profit', label: 'Net', color: '#3a7d3d' },
-              { key: 'operating', label: 'Operating', color: '#2c5d93' },
+              { key: 'profit', label: 'Net', color: C.profit },
+              { key: 'operating', label: 'Operating', color: C.revenue },
             ]}
           />
         )}
@@ -78,7 +159,7 @@ function OverviewTab({ d }: { d: F }) {
         </div>
       </Card>
       <Card title="Cash (90 days)" className="xl:col-span-3">
-        {d.daily.length < 2 ? <Empty>Not enough history yet.</Empty> : <MoneyArea data={d.daily} height={180} series={[{ key: 'cash', label: 'Cash', color: '#6a4fa0' }]} />}
+        {d.daily.length < 2 ? <Empty>Not enough history yet.</Empty> : <MoneyArea data={d.daily} height={180} series={[{ key: 'cash', label: 'Cash', color: C.cash }]} />}
       </Card>
     </div>
   );

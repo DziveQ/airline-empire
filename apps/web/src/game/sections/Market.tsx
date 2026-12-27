@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
 import { money, num, pct } from '../../format';
 import { Aircraft3D } from '../Aircraft3D';
+import { AircraftArt } from '../../art/AircraftArt';
 import { Card, PageHeader, Spinner, Tabs, Modal, Field, Badge, KV, NumberLine, Stat } from '../../ui';
 
 type NewModel = ViewData['market']['newAircraft'][number];
@@ -14,7 +15,20 @@ export function Market() {
   const [tab, setTab] = useState<'new' | 'used' | 'economy'>('new');
   const [cat, setCat] = useState<(typeof CATS)[number]>('all');
   const [buy, setBuy] = useState<{ kind: 'new'; m: NewModel } | { kind: 'used'; l: Used } | null>(null);
+  const [view, setView] = useState<'cards' | 'table'>('cards');
+  const [maker, setMaker] = useState('all');
+  const [sort, setSort] = useState<'price' | 'capacity' | 'range' | 'efficiency'>('capacity');
+  const [compare, setCompare] = useState<string[]>([]);
+  const h = useGameState().data?.header;
+  const livery = { color: h?.color ?? '#2a66ad', code: h?.code ?? '', name: h?.name ?? '' };
   if (!data) return <Spinner />;
+  const makers = [...new Set(data.newAircraft.map((m) => m.manufacturer))].sort();
+  const seats = (m: NewModel) => Math.max(1, m.freighter ? m.cargoKg / 100 : m.seatUnits);
+  const newList = data.newAircraft
+    .filter((m) => (cat === 'all' || m.category === cat) && (maker === 'all' || m.manufacturer === maker))
+    .sort((a, b) => (sort === 'price' ? a.price - b.price : sort === 'range' ? b.rangeKm - a.rangeKm : sort === 'efficiency' ? a.fuelKgPerKm / seats(a) - b.fuelKgPerKm / seats(b) : Number(a.freighter) - Number(b.freighter) || seats(b) - seats(a)));
+  const toggleCompare = (id: string) => setCompare((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c.slice(-3), id]));
+  const compared = compare.map((id) => data.newAircraft.find((m) => m.id === id)).filter((m): m is NewModel => !!m);
   return (
     <div className="space-y-2">
       <PageHeader title="Market" subtitle="Aircraft from manufacturers and lessors, the second-hand market, and the world economy." />
@@ -28,15 +42,46 @@ export function Market() {
         ]}
       />
       {tab !== 'economy' && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {CATS.map((c) => (
             <button key={c} onClick={() => setCat(c)} className={`pill cursor-pointer capitalize ${cat === c ? 'bg-accent-strong text-white' : 'bg-head text-ink-2 hover:bg-line-2'}`}>
               {c}
             </button>
           ))}
+          {tab === 'new' && (
+            <div className="ml-auto flex items-center gap-1.5">
+              <select className="input w-auto" value={maker} onChange={(e) => setMaker(e.target.value)} aria-label="Manufacturer">
+                <option value="all">All manufacturers</option>
+                {makers.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+              <select className="input w-auto" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort">
+                <option value="capacity">Largest first</option>
+                <option value="price">Cheapest first</option>
+                <option value="range">Longest range first</option>
+                <option value="efficiency">Most fuel-efficient per seat</option>
+              </select>
+              <div className="flex items-center gap-0.5 p-[3px] rounded-[7px] bg-panel border border-line">
+                {(['cards', 'table'] as const).map((v) => (
+                  <button key={v} onClick={() => setView(v)} className={`h-[24px] px-2.5 rounded-[5px] text-xs font-medium cursor-pointer ${view === v ? 'bg-sel text-accent' : 'text-ink-3 hover:text-ink'}`}>
+                    {v === 'cards' ? 'Cards' : 'Table'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
-      {tab === 'new' && (
+      {tab === 'new' && compared.length > 0 && <Comparison models={compared} livery={livery} onRemove={toggleCompare} />}
+      {tab === 'new' && view === 'cards' && (
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {newList.map((m) => (
+            <NewAircraftCard key={m.id} m={m} livery={livery} compared={compare.includes(m.id)} onCompare={() => toggleCompare(m.id)} onBuy={() => setBuy({ kind: 'new', m })} />
+          ))}
+        </div>
+      )}
+      {tab === 'new' && view === 'table' && (
         <Card bodyClass="overflow-x-auto">
           <table className="tbl">
             <thead>
@@ -53,9 +98,7 @@ export function Market() {
               </tr>
             </thead>
             <tbody>
-              {data.newAircraft
-                .filter((m) => cat === 'all' || m.category === cat)
-                .map((m) => (
+              {newList.map((m) => (
                   <tr key={m.id}>
                     <td>
                       <span className="font-medium">{m.name}</span> <span className="text-xs muted">{m.manufacturer}</span>
@@ -133,6 +176,114 @@ export function Market() {
       {tab === 'economy' && <EconomyPanel />}
       {buy && <AcquireModal target={buy} bases={data.bases} onClose={() => setBuy(null)} />}
     </div>
+  );
+}
+
+function NewAircraftCard({ m, livery, compared, onCompare, onBuy }: { m: NewModel; livery: { color: string; code: string; name: string }; compared: boolean; onCompare: () => void; onBuy: () => void }) {
+  return (
+    <div className={`card overflow-hidden flex flex-col ${compared ? 'outline-2 outline-accent -outline-offset-1' : ''}`}>
+      <div className="relative bg-[#e9eef3] border-b border-line-2 px-2 pt-4 pb-1 h-[104px] flex items-end">
+        <AircraftArt category={m.category} name={m.name} freighter={m.freighter} color={livery.color} code={livery.code} airline={livery.name} className="w-full h-[84px]" />
+        <span className="absolute left-2 top-1.5 micro">{m.manufacturer}</span>
+        <span className="absolute right-2 top-1.5 micro capitalize">{m.category}</span>
+      </div>
+      <div className="p-3 flex-1 flex flex-col gap-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="text-base font-semibold leading-tight">{m.name}</div>
+          <div className="text-sm font-semibold tabular-nums">{money(m.price)}</div>
+        </div>
+        <div className="grid grid-cols-4 gap-1 text-center">
+          {[
+            [m.freighter ? `${num(m.cargoKg / 1000)} t` : num(m.seatUnits), m.freighter ? 'Payload' : 'Seats'],
+            [`${num(m.rangeKm / 1000, 1)}k`, 'Range km'],
+            [m.fuelKgPerKm.toFixed(1), 'Fuel kg/km'],
+            [`${m.deliveryDays}d`, 'Delivery'],
+          ].map(([v, k]) => (
+            <div key={k} className="tile px-1 py-1">
+              <div className="text-sm font-semibold tabular-nums">{v}</div>
+              <div className="text-[10px] text-ink-4 leading-tight">{k}</div>
+            </div>
+          ))}
+        </div>
+        <div className="text-xs text-ink-3">
+          Operating lease {money(m.leaseMonthly)}/mo · deposit {money(m.leaseDeposit)}
+        </div>
+        <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+          <label className="flex items-center gap-1.5 text-xs text-ink-2 cursor-pointer">
+            <input type="checkbox" checked={compared} onChange={onCompare} /> Compare
+          </label>
+          {m.grounded ? (
+            <Badge tone="red">Grounded</Badge>
+          ) : !m.inProduction ? (
+            <Badge>Out of production</Badge>
+          ) : !m.allowed ? (
+            <Badge tone="amber">Needs {m.requires}</Badge>
+          ) : (
+            <button className="btn-primary btn-sm" onClick={onBuy}>
+              Acquire
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Side-by-side comparison of up to four models. Bars are relative to the best value in the set. */
+function Comparison({ models, livery, onRemove }: { models: NewModel[]; livery: { color: string; code: string; name: string }; onRemove: (id: string) => void }) {
+  const rows: { label: string; value: (m: NewModel) => number; fmt: (v: number) => string; better: 'high' | 'low' }[] = [
+    { label: 'Capacity', value: (m) => (m.freighter ? m.cargoKg / 1000 : m.seatUnits), fmt: (v) => num(v), better: 'high' },
+    { label: 'Range (km)', value: (m) => m.rangeKm, fmt: (v) => num(v), better: 'high' },
+    { label: 'Cruise speed (km/h)', value: (m) => m.speedKmh, fmt: (v) => num(v), better: 'high' },
+    { label: 'Fuel burn (kg/km)', value: (m) => m.fuelKgPerKm, fmt: (v) => v.toFixed(1), better: 'low' },
+    { label: 'Fuel per seat (g/km)', value: (m) => (m.fuelKgPerKm * 1000) / Math.max(1, m.freighter ? m.cargoKg / 100 : m.seatUnits), fmt: (v) => num(v), better: 'low' },
+    { label: 'List price', value: (m) => m.price, fmt: (v) => money(v), better: 'low' },
+    { label: 'Price per seat', value: (m) => m.price / Math.max(1, m.freighter ? m.cargoKg / 100 : m.seatUnits), fmt: (v) => money(v), better: 'low' },
+    { label: 'Operating lease / month', value: (m) => m.leaseMonthly, fmt: (v) => money(v), better: 'low' },
+    { label: 'Delivery (days)', value: (m) => m.deliveryDays, fmt: (v) => num(v), better: 'low' },
+  ];
+  return (
+    <Card title={`Comparing ${models.length} aircraft`} bodyClass="overflow-x-auto">
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th className="w-[180px]" />
+            {models.map((m) => (
+              <th key={m.id} className="normal-case tracking-normal">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm text-ink font-semibold">{m.name}</span>
+                  <button className="text-ink-4 hover:text-ink cursor-pointer text-xs" onClick={() => onRemove(m.id)} aria-label={`Remove ${m.name}`}>
+                    Remove
+                  </button>
+                </div>
+                <AircraftArt category={m.category} name={m.name} freighter={m.freighter} color={livery.color} code={livery.code} airline={livery.name} className="w-full h-[54px] mt-1" />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const vals = models.map(r.value);
+            const best = r.better === 'high' ? Math.max(...vals) : Math.min(...vals);
+            const max = Math.max(...vals, 1e-9);
+            return (
+              <tr key={r.label}>
+                <td className="text-ink-3">{r.label}</td>
+                {models.map((m, i) => (
+                  <td key={m.id}>
+                    <div className={`tabular-nums text-sm ${vals[i] === best && models.length > 1 ? 'font-semibold text-good' : ''}`}>{r.fmt(vals[i])}</div>
+                    <div className="h-[4px] mt-1 rounded-full bg-head overflow-hidden">
+                      <div className="h-full bg-accent/70" style={{ width: `${(vals[i] / max) * 100}%` }} />
+                    </div>
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="text-xs text-ink-4 mt-2">Green marks the best value in each row. Freighters are compared per 100 kg of payload.</p>
+    </Card>
   );
 }
 

@@ -1,10 +1,13 @@
 import { useCommand, useGame, useView } from '../../api';
 import { money, num } from '../../format';
-import { Card, PageHeader, Spinner, Badge, Stat } from '../../ui';
+import { Card, PageHeader, Spinner, Badge, Stat, SimpleBars, C } from '../../ui';
+import { MapCanvas } from '../MapCanvas';
 
 export function Cargo() {
   const { goto } = useGame();
   const { data } = useView('cargo');
+  const airports = useView('airports');
+  const map = useView('map');
   const cmd = useCommand();
   if (!data) return <Spinner />;
   const offers = data.contracts.filter((c) => !c.mine);
@@ -17,6 +20,18 @@ export function Cargo() {
         <Stat label="Freighters" value={data.freighters} />
         <Stat label="Cargo carried (all time)" value={`${num(data.totalCargoKg / 1000)} t`} />
         <Stat label="Active contracts" value={mine.length} />
+      </div>
+      <div className="grid gap-2 xl:grid-cols-[1.3fr_1fr]">
+        <Card title="Contract lanes" actions={<span className="text-xs text-ink-3">Dashed: offered and active contract lanes</span>}>
+          {airports.data && <MapCanvas airports={airports.data} map={map.data ? { ...map.data, routes: map.data.routes.filter((r) => r.own), flights: [], bases: map.data.bases.filter((b) => b.own) } : undefined} showCompetitors={false} showAllAirports={false} highlight={data.contracts.map((c) => [c.origin, c.destination] as [string, string])} legend={false} height="h-[260px]" fitTo={map.data ? [...new Set(data.contracts.flatMap((c) => [c.origin, c.destination]))] : undefined} />}
+        </Card>
+        <Card title="Belly cargo by route (7 days)">
+          {data.routes.length === 0 ? (
+            <div className="text-sm text-ink-3">No routes yet.</div>
+          ) : (
+            <SimpleBars data={[...data.routes].sort((a, b) => b.cargoKg7 - a.cargoKg7).slice(0, 10).map((r) => ({ label: `${r.origin}-${r.destination}`, tonnes: Math.round(r.cargoKg7 / 100) / 10 }))} series={[{ key: 'tonnes', label: 'Tonnes', color: C.lf }]} height={230} format={(v) => `${v} t`} />
+          )}
+        </Card>
       </div>
       <Card title="Your contracts" bodyClass="card-b overflow-x-auto">
         {mine.length === 0 ? (

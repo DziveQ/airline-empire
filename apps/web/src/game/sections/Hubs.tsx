@@ -1,13 +1,18 @@
 import { Building, Hammer } from 'lucide-react';
 import { useCommand, useGame, useView } from '../../api';
 import { money, num, pct } from '../../format';
-import { Card, PageHeader, Spinner, Badge, Bar2, ConfirmButton, KV } from '../../ui';
+import { Card, PageHeader, Spinner, Badge, Bar2, ConfirmButton, KV, Stat } from '../../ui';
+import { AirportArt } from '../../art/AirportArt';
 
 export function Hubs() {
   const { goto } = useGame();
   const { data } = useView('hubs');
+  const airports = useView('airports');
   const cmd = useCommand();
   if (!data) return <Spinner />;
+  const ap = new Map((airports.data ?? []).map((a) => [a.code, a]));
+  const facilityLevels = data.bases.reduce((s, b) => s + b.facilities.reduce((t, f) => t + f.level, 0), 0);
+  const facilityMax = data.bases.reduce((s, b) => s + b.facilities.reduce((t, f) => t + f.maxLevel, 0), 0);
   return (
     <div className="space-y-2">
       <PageHeader
@@ -19,6 +24,12 @@ export function Hubs() {
           </button>
         }
       />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        <Stat label="Bases" value={`${data.bases.length} / ${data.maxBases}`} sub={`${data.bases.filter((b) => b.isHub).length} hubs`} />
+        <Stat label="Based aircraft" value={data.bases.reduce((s, b) => s + b.basedAircraft, 0)} />
+        <Stat label="Departures / week" value={num(data.bases.reduce((s, b) => s + b.departuresWeek, 0))} />
+        <Stat label="Facility levels" value={`${facilityLevels} / ${facilityMax}`} sub="built across all bases" />
+      </div>
       {data.bases.map((b) => (
         <Card
           key={b.airport}
@@ -45,6 +56,12 @@ export function Hubs() {
         >
           <div className="grid gap-2 xl:grid-cols-[260px_1fr]">
             <div>
+              {ap.get(b.airport) && (
+                <div className="relative h-[120px] mb-2 rounded-[6px] overflow-hidden border border-navy-line">
+                  <AirportArt code={b.airport} size={ap.get(b.airport)!.size} runwayM={ap.get(b.airport)!.runwayM} dark className="absolute inset-0 w-full h-full" />
+                  <span className="absolute right-1.5 bottom-1 rounded-[4px] bg-navy/80 px-1.5 text-[10px] text-navy-text">Schematic</span>
+                </div>
+              )}
               <KV k="Based aircraft" v={b.basedAircraft} />
               <KV k="Departures / week" v={num(b.departuresWeek)} />
               <KV k="Peak day departures" v={`${b.departuresPeak} / ${b.gateCapacity} gate capacity`} />
@@ -56,7 +73,7 @@ export function Hubs() {
             </div>
             <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
               {b.facilities.map((f) => (
-                <div key={f.id} className="border border-line bg-field p-2">
+                <div key={f.id} className={`border rounded-[6px] p-2 ${f.building ? 'border-warn-line bg-warn-bg' : f.level > 0 ? 'border-line bg-field' : 'border-dashed border-line-3 bg-field'}`}>
                   <div className="flex items-center justify-between">
                     <div className="font-medium text-sm text-ink">{f.name}</div>
                     <span className="text-xs tabular-nums text-ink-3">
@@ -65,7 +82,7 @@ export function Hubs() {
                   </div>
                   <div className="flex gap-0.5 my-1.5">
                     {Array.from({ length: f.maxLevel }).map((_, i) => (
-                      <div key={i} className={`h-1.5 flex-1 ${i < f.level ? 'bg-accent' : 'bg-line-2'}`} />
+                      <div key={i} className={`h-1.5 flex-1 rounded-[1px] ${i < f.level ? 'bg-accent' : 'bg-line-2'}`} />
                     ))}
                   </div>
                   <div className="text-xs text-ink-3 min-h-[32px]">{f.description}</div>

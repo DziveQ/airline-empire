@@ -1,6 +1,42 @@
 import { useCommand, useGame, useView } from '../../api';
 import { money, num } from '../../format';
 import { Badge, Card, ConfirmButton, KV, PageHeader, Spinner } from '../../ui';
+import type { ViewData } from '../../api';
+import { MapCanvas } from '../MapCanvas';
+import { AirlineLogo } from '../../art/AirlineLogo';
+
+/** Every alliance's combined route network, each drawn in its alliance color. */
+function AllianceMap({ alliances }: { alliances: ViewData['alliances']['alliances'] }) {
+  const airports = useView('airports');
+  const map = useView('map');
+  const colorOf = new Map<string, string>();
+  for (const a of alliances) for (const m of a.members) colorOf.set(m.id, a.color);
+  const m = map.data;
+  const filtered = m
+    ? {
+        routes: m.routes.filter((r) => colorOf.has(r.companyId)).map((r) => ({ ...r, own: false, color: colorOf.get(r.companyId)! })),
+        flights: [],
+        bases: m.bases.filter((b) => colorOf.has(b.companyId)).map((b) => ({ ...b, own: false, color: colorOf.get(b.companyId)! })),
+      }
+    : undefined;
+  return (
+    <Card
+      title="Alliance networks"
+      actions={
+        <span className="flex items-center gap-3 text-xs text-ink-3">
+          {alliances.map((a) => (
+            <span key={a.id} className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-[3px] rounded-full" style={{ background: a.color }} />
+              {a.name}
+            </span>
+          ))}
+        </span>
+      }
+    >
+      {airports.data && <MapCanvas airports={airports.data} map={filtered} layers={{ competitorRoutes: true, allAirports: false, flights: false, congestion: false, demand: false }} tintCompetitors legend={false} height="h-[300px]" overlay={filtered && filtered.routes.length === 0 ? <div className="absolute inset-0 grid place-items-center pointer-events-none"><span className="rounded-[6px] bg-navy/90 border border-navy-line px-3 py-1.5 text-sm text-navy-text">No alliance has members with routes yet.</span></div> : undefined} />}
+    </Card>
+  );
+}
 
 export function Alliances() {
   const { data } = useView('alliances');
@@ -44,6 +80,7 @@ export function Alliances() {
         </Card>
       </div>
 
+      <AllianceMap alliances={data.alliances} />
       <div className="grid gap-2 xl:grid-cols-3">
         {data.alliances.map((a) => {
           const isMine = a.id === data.mine;
@@ -53,7 +90,7 @@ export function Alliances() {
               className="alliance"
               title={
                 <span className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5" style={{ background: a.color }} aria-hidden />
+                  <span className="inline-block w-2.5 h-2.5 rounded-[2px]" style={{ background: a.color }} aria-hidden />
                   {a.name}
                 </span>
               }
@@ -89,8 +126,10 @@ export function Alliances() {
                     {a.members.map((m) => (
                       <tr key={m.id} className={m.isAI ? 'cursor-pointer' : ''} onClick={() => m.isAI && goto('competitors')}>
                         <td>
-                          <span className="inline-block w-2 h-2 mr-1.5 align-middle" style={{ background: m.color }} aria-hidden />
-                          <span className="font-medium">{m.name}</span> <span className="text-ink-4 text-xs">{m.code}</span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <AirlineLogo code={m.code} color={m.color} size={18} />
+                            <span className="font-medium">{m.name}</span> <span className="text-ink-4 text-xs">{m.code}</span>
+                          </span>
                         </td>
                         <td className="text-right tabular-nums">{m.fleet}</td>
                         <td className="text-right tabular-nums">{m.routes}</td>

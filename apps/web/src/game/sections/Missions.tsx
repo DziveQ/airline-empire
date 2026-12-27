@@ -13,6 +13,11 @@ function fmtValue(m: Mission, v: number): string {
   return num(v);
 }
 
+function kindLabel(kind: string): string {
+  const s = kind.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ').trim();
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)} target`;
+}
+
 function Reward({ m }: { m: Mission }) {
   return (
     <span className="tabular-nums text-sm">
@@ -44,6 +49,7 @@ export function Missions() {
           <div className="grid gap-2 lg:grid-cols-3">
             {data.active.map((m) => (
               <div key={m.id} className="tile">
+                <div className="micro mb-0.5">{kindLabel(m.kind)}</div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-ink">{m.title}</span>
                   <Badge tone={m.daysLeft <= 7 ? 'red' : m.daysLeft <= 20 ? 'amber' : 'slate'}>{m.daysLeft} days left</Badge>
@@ -74,6 +80,7 @@ export function Missions() {
           <div className="grid gap-2 md:grid-cols-2 2xl:grid-cols-4">
             {data.offers.map((m) => (
               <div key={m.id} className="tile">
+                <div className="micro mb-0.5">{kindLabel(m.kind)}</div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-ink">{m.title}</span>
                   <span className="text-xs text-ink-4">{m.durationDays} days</span>
