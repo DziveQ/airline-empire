@@ -1,7 +1,8 @@
 /**
  * Read models for the UI. Pure functions of the world state; money in cents.
  */
-import type { Company, WorldState, CabinClass, Route, FlightInstance, LedgerCategory } from './types';
+import { CARGO_KINDS, cargoKindBlocker } from './systems/economy';
+import type { Company, WorldState, CabinClass, Route, FlightInstance, LedgerCategory, FeedbackCause } from './types';
 import { REVENUE_CATEGORIES } from './types';
 import { AIRPORTS, AIRPORT_LIST } from './data/airports';
 import { COUNTRIES, REGIONS } from './data/countries';
@@ -65,6 +66,8 @@ export function companyAlerts(state: WorldState, c: Company): Alert[] {
     const avgExp = h.length ? h.reduce((s, x) => s + x.expenses, 0) / h.length : 0;
     if (avgExp > 0 && c.cash < avgExp * 10) out.push({ level: 'warning', text: `Low cash reserves: about ${Math.max(0, Math.floor(c.cash / avgExp))} days of expenses`, section: 'finance' });
   }
+  if (c.labor) out.push({ level: 'critical', text: `Unions demand a ${Math.round(c.labor.pct * 100)}% pay rise: strike in ${Math.max(0, Math.ceil((c.labor.deadlineTick - state.tick) / 24))} day(s)`, section: 'employees' });
+  if (c.strikeUntilTick > state.tick) out.push({ level: 'critical', text: 'Crew strike in progress: most flights are cancelled', section: 'employees' });
   const req = requirements(state, c);
   for (const k of CATEGORIES) {
     const w = c.workforce[k];
@@ -611,6 +614,8 @@ export function employees(state: WorldState, cid: string) {
   const c = co(state, cid);
   const req = requirements(state, c);
   return {
+    labor: c.labor ? { pct: c.labor.pct, deadline: formatDate(c.labor.deadlineTick, state.startYear), daysLeft: Math.max(0, Math.ceil((c.labor.deadlineTick - state.tick) / 24)) } : null,
+    strikeUntil: c.strikeUntilTick > state.tick ? formatDate(c.strikeUntilTick, state.startYear) : null,
     categories: CATEGORIES.map((k) => {
       const w = c.workforce[k];
       return {
@@ -756,6 +761,7 @@ export function competitors(state: WorldState, cid: string) {
       personality: c.ai?.personality ?? null,
       positioning: POSITIONING_LABEL[c.positioning],
       status: c.status,
+      acquiredBy: c.acquiredBy ? (state.companies[c.acquiredBy]?.name ?? null) : null,
       hubs: Object.keys(c.bases),
       region: REGIONS[AIRPORTS[Object.keys(c.bases)[0]]?.region ?? 'NA']?.name,
       fleet: fleetN,
@@ -772,8 +778,31 @@ export function competitors(state: WorldState, cid: string) {
       cash: c.cash,
       marketShare: share,
       loadFactor: s30.ask > 0 ? s30.rpk / s30.ask : 0,
+      overlap: c.id === cid ? [] : routeOverlap(state, c.id, cid),
     };
   });
+}
+
+/** Weekly round trips scheduled on a route. */
+function weeklyFrequency(state: WorldState, routeId: string): number {
+  let n = 0;
+  for (const a of Object.values(state.aircraft)) for (const rot of a.rotations) if (rot.routeId === routeId) n++;
+  return n;
+}
+
+/** Airport pairs both airlines serve, with weekly frequencies and economy fares. */
+function routeOverlap(state: WorldState, otherId: string, cid: string) {
+  const key = (a: string, b: string) => [a, b].sort().join('-');
+  const mine = new Map<string, Route>();
+  for (const r of Object.values(state.routes)) if (r.companyId === cid) mine.set(key(r.origin, r.destination), r);
+  const out: { pair: string; theirY: number; yourY: number; theirWeekly: number; yourWeekly: number; distanceKm: number }[] = [];
+  for (const r of Object.values(state.routes)) {
+    if (r.companyId !== otherId) continue;
+    const m = mine.get(key(r.origin, r.destination));
+    if (!m) continue;
+    out.push({ pair: `${m.origin}-${m.destination}`, theirY: r.prices.Y, yourY: m.prices.Y, theirWeekly: weeklyFrequency(state, r.id), yourWeekly: weeklyFrequency(state, m.id), distanceKm: r.distanceKm });
+  }
+  return out.sort((a, b) => a.pair.localeCompare(b.pair));
 }
 
 // ------------------------------------------------------------------ Cargo
@@ -787,7 +816,7 @@ export function cargo(state: WorldState, cid: string) {
   });
   return {
     certified: !!caps.cargoOps,
-    contracts: state.cargoContracts.filter((x) => !x.companyId || x.companyId === cid).map((x) => ({ ...x, mine: x.companyId === cid, distanceKm: pairBase(x.origin, x.destination).distanceKm, expires: formatDate(x.expiresDay * 24, state.startYear, false), routeOpen: Object.values(state.routes).some((r) => r.companyId === cid && r.origin === x.origin && r.destination === x.destination) })),
+    contracts: state.cargoContracts.filter((x) => x.companyId === cid || (!x.companyId && x.expiresDay > dayOf(state.tick))).map((x) => ({ ...x, kind: x.kind ?? 'general', kindLabel: CARGO_KINDS[x.kind ?? 'general'].label, blocker: x.companyId ? null : cargoKindBlocker(c, x.kind ?? 'general', x.origin), mine: x.companyId === cid, distanceKm: pairBase(x.origin, x.destination).distanceKm, expires: formatDate(x.expiresDay * 24, state.startYear, false), routeOpen: Object.values(state.routes).some((r) => r.companyId === cid && r.origin === x.origin && r.destination === x.destination) })),
     routes: cargoRoutes,
     totalCargoKg: c.stats.totalCargoKg,
     freighters: Object.values(state.aircraft).filter((a) => a.companyId === cid && MODELS[a.modelId].freighter).length,
@@ -844,6 +873,19 @@ export function setupOptions() {
 
 // ------------------------------------------------------------------ Commercial (product, marketing, missions, alliances)
 
+const FEEDBACK_LABEL: Record<FeedbackCause, string> = { delay: 'Delays', cancellation: 'Cancellations', cabin: 'Ageing cabins', condition: 'Worn aircraft', service: 'Onboard service' };
+
+/** Lost satisfaction by cause over the last n days, with the points lost per passenger. */
+function feedbackSummary(c: Company, n: number) {
+  const h = c.history.slice(-n);
+  const pax = h.reduce((s, x) => s + x.pax, 0);
+  const sum: Partial<Record<FeedbackCause, number>> = {};
+  for (const d of h) for (const [k, v] of Object.entries(d.feedback ?? {})) sum[k as FeedbackCause] = (sum[k as FeedbackCause] ?? 0) + (v ?? 0);
+  return (Object.keys(FEEDBACK_LABEL) as FeedbackCause[])
+    .map((k) => ({ id: k, label: FEEDBACK_LABEL[k], points: sum[k] ?? 0, perPax: pax > 0 ? (sum[k] ?? 0) / pax : 0 }))
+    .sort((a, b) => b.points - a.points);
+}
+
 export function commercial(state: WorldState, cid: string) {
   const c = co(state, cid);
   const infl = state.economy.inflationIndex;
@@ -862,6 +904,8 @@ export function commercial(state: WorldState, cid: string) {
     paxFleet,
     refitPerItem: { seats: Math.round(60_000 * paxFleet * infl), ifeStep: Math.round(90_000 * paxFleet * infl), wifiInstall: Math.round(120_000 * paxFleet * infl) },
     satisfaction: c.satisfaction,
+    satHistory: c.history.slice(-90).filter((h) => h.sat !== undefined).map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), satisfaction: h.sat! })),
+    feedback30: feedbackSummary(c, 30),
     awareness: c.awareness,
     loyalty: c.loyalty,
     marketingPerDay: c.marketingPerDay,

@@ -117,6 +117,7 @@ export function createCompany(state: WorldState, input: CreateCompanyInput): Com
     achievements: {},
     ops: { groundFactor: 1, crewCancelRate: 0, delayAdd: 0, engineeringFactor: 1, serviceBonus: 0, adminFactor: 1, marketingFactor: 1 },
     strikeUntilTick: 0,
+    labor: null,
     product: { ...DEFAULT_PRODUCT[input.positioning] },
     campaigns: [],
     campaignsLaunched: 0,

@@ -20,14 +20,14 @@ The owner wants a real game, not a prototype. They expect you to write, run, tes
 - **Content expansion (v0.2):** 665 airports in 164 countries, 62 aircraft models, 62 research techs, 38 skills, 21 upgrades, 55 achievements, more world events, plus three new systems: onboard product and marketing campaigns, missions (contracts), and alliances.
 - **UI is a premium airline-operations console** (v0.3 UI overhaul, phase 1 done, Dec 2026). The owner found the first redesign too "old boxy", rejects the generic AI or SaaS look, and then asked for a polished, realistic management game. See "UI rules".
 - **Some 3D:** a three.js globe toggle on the World Map and a small procedural 3D aircraft in the acquire dialog. The owner wants a little 3D, not a 3D game.
-- **Checks pass:** `npm test` (65 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
+- **Checks pass:** `npm test` (82 tests), `npm run typecheck` (0 errors) and `npm run build`. The build shows a chunk-size warning, which is expected.
 - **Biggest open problem is balance.** The player's starter network loses money. AI margins are too high, and the cargo AI is not viable.
 - **Next work:** `DEVELOPMENT_STATUS.md` → "Exact next development steps".
 
 ## Layout
 
 npm workspaces monorepo:
-- `packages/engine`: the pure TypeScript simulation, with no I/O. It holds the world state, 45 command types, the hourly and daily loop, systems (demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more), view models and data (665 airports, 62 aircraft models).
+- `packages/engine`: the pure TypeScript simulation, with no I/O. It holds the world state, 46 command types, the hourly and daily loop, systems (demand, flights, finance, fleet, schedule, workforce, ai, economy, progression and more), view models and data (665 airports, 62 aircraft models).
 - `apps/server`:
   - Fastify 5 and Prisma 6. Dev uses SQLite at `apps/server/prisma/data/airline.db`, and the schema is Postgres-compatible.
   - Auth, world runtime and clock, SSE events, and snapshot persistence.

@@ -30,7 +30,7 @@ function ProfileCard({ c, rank, selected, onClick }: { c: Co; rank: number; sele
           <div className="flex items-center gap-1.5">
             <span className="font-semibold truncate">{c.name}</span>
             {c.isYou && <Badge tone="blue">You</Badge>}
-            {c.status === 'bankrupt' && <Badge tone="red">Bankrupt</Badge>}
+            {c.status === 'bankrupt' && (c.acquiredBy ? <Badge tone="slate">Acquired by {c.acquiredBy}</Badge> : <Badge tone="red">Bankrupt</Badge>)}
           </div>
           <div className="text-xs text-ink-3 truncate">{strategy(c)}</div>
         </div>
@@ -60,6 +60,51 @@ function ProfileCard({ c, rank, selected, onClick }: { c: Co; rank: number; sele
       </div>
       <Meter label="Reputation" value={c.reputation} max={100} display={num(c.reputation)} tone="bg-accent" />
     </button>
+  );
+}
+
+/** Routes this airline flies that you also fly, with frequencies and economy fares. */
+function Overlap({ c }: { c: Co }) {
+  if (c.isYou) return null;
+  return (
+    <Card title={`Route overlap with ${c.name}`} actions={<span className="text-xs text-ink-3">{c.overlap.length} shared airport pair{c.overlap.length === 1 ? '' : 's'}</span>}>
+      {c.overlap.length === 0 ? (
+        <div className="text-sm text-ink-3">You do not compete with {c.name} on any route.</div>
+      ) : (
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>Route</th>
+              <th className="num">Distance</th>
+              <th className="num">Your flights / wk</th>
+              <th className="num">Their flights / wk</th>
+              <th className="num">Your economy fare</th>
+              <th className="num">Their economy fare</th>
+              <th className="num">Difference</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.overlap.map((o) => {
+              const diff = o.theirY > 0 ? o.yourY / o.theirY - 1 : 0;
+              return (
+                <tr key={o.pair}>
+                  <td className="font-mono">{o.pair}</td>
+                  <td className="num">{num(o.distanceKm)} km</td>
+                  <td className="num">{o.yourWeekly}</td>
+                  <td className="num">{o.theirWeekly}</td>
+                  <td className="num">{money(o.yourY)}</td>
+                  <td className="num">{money(o.theirY)}</td>
+                  <td className={`num ${Math.abs(diff) < 0.03 ? 'text-ink-3' : diff > 0 ? 'text-warn' : 'text-good'}`}>
+                    {diff > 0 ? '+' : ''}
+                    {pct(diff, 0)} {Math.abs(diff) < 0.03 ? '' : diff > 0 ? 'dearer' : 'cheaper'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Card>
   );
 }
 
@@ -142,6 +187,7 @@ export function Competitors() {
     <div className="space-y-2">
       <PageHeader title="Competitors" subtitle="AI airlines follow the same economic rules as you: they buy, lease, borrow, set fares and can go bankrupt. Select an airline to see its network." />
       {current && <Profile c={current} all={rows} />}
+      {current && <Overlap c={current} />}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {rows.map((c, i) => (
           <ProfileCard key={c.id} c={c} rank={i + 1} selected={c.id === current?.id} onClick={() => setSel(c.id)} />
@@ -196,7 +242,8 @@ export function Competitors() {
           />
           <SectionLabel>Industry</SectionLabel>
           <KV k="Airlines tracked" v={rows.length} />
-          <KV k="Bankrupt" v={rows.filter((r) => r.status === 'bankrupt').length} />
+          <KV k="Bankrupt" v={rows.filter((r) => r.status === 'bankrupt' && !r.acquiredBy).length} />
+          <KV k="Taken over" v={rows.filter((r) => r.acquiredBy).length} />
         </Card>
       </div>
     </div>

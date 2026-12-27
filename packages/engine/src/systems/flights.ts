@@ -2,7 +2,7 @@
  * Flight execution: operational outcome (cancellation, breakdown, delay),
  * revenue, per-flight costs, aircraft wear and statistics.
  */
-import type { Aircraft, Company, FlightInstance, Route, WorldState } from '../types';
+import type { Aircraft, Company, FlightInstance, Route, WorldState, FeedbackCause } from '../types';
 import { MODELS } from '../data/aircraft';
 import { AIRPORTS } from '../data/airports';
 import { cents, type Cents } from '../core/money';
@@ -136,6 +136,13 @@ function perfStat(ac: Aircraft, day: number) {
   return p;
 }
 
+/** Record why passengers lost satisfaction (same terms as the satisfaction formula). */
+function addFeedback(c: Company, cause: FeedbackCause, points: number): void {
+  if (points <= 0) return;
+  const fb = (c.todayStats.feedback ??= {});
+  fb[cause] = (fb[cause] ?? 0) + points;
+}
+
 function cancel(state: WorldState, c: Company, f: FlightInstance, reason: 'crew' | 'tech' | 'closed' | 'strike' | 'airportStrike' | 'grounded' | 'maintenance'): void {
   f.status = 'cancelled';
   const paxTotal = f.pax.F + f.pax.J + f.pax.Y;
@@ -148,6 +155,8 @@ function cancel(state: WorldState, c: Company, f: FlightInstance, reason: 'crew'
   c.todayStats.cancelled += 1;
   c.stats.cancelled += 1;
   c.todayStats.satisfactionSum += paxTotal * (liable ? 20 : 45);
+  c.todayStats.cancelledPax = (c.todayStats.cancelledPax ?? 0) + paxTotal;
+  addFeedback(c, 'cancellation', paxTotal * (72 - (liable ? 20 : 45)));
   c.todayStats.pax += 0;
   f.pax = { F: 0, J: 0, Y: 0 };
   f.revenue = 0;
@@ -253,6 +262,13 @@ function executeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIns
     100,
   );
   c.todayStats.satisfactionSum += sat * paxTotal;
+  if (paxTotal > 0) {
+    if (f.delayMin > 0) addFeedback(c, 'delay', paxTotal * Math.min(25, f.delayMin / 8));
+    if (ac.condition < 50) addFeedback(c, 'condition', paxTotal * (50 - ac.condition) * 0.2);
+    addFeedback(c, 'cabin', paxTotal * age * 0.35);
+    const serviceGap = Math.max(0, -productEffects(c).sat) + Math.max(0, -(SERVICE_SAT[c.positioning] ?? 0));
+    if (serviceGap > 0) addFeedback(c, 'service', paxTotal * serviceGap);
+  }
   route.satisfaction = route.satisfaction * 0.97 + sat * 0.03;
 
   // Stats

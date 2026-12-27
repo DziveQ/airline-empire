@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { UserPlus, Wand2 } from 'lucide-react';
+import { UserPlus, Wand2, AlertOctagon } from 'lucide-react';
 import { useCommand, useView, type ViewData } from '../../api';
 import { money, num, pct } from '../../format';
 import { Card, PageHeader, Spinner, ScoreBar, Badge, ConfirmButton, Stat, Tabs } from '../../ui';
@@ -34,6 +34,32 @@ export function Employees() {
         <Stat label="Crew cancellation rate" value={pct(data.ops.crewCancelRate, 1)} tone={data.ops.crewCancelRate > 0.01 ? 'text-bad' : 'text-good'} />
         <Stat label="Understaffed categories" value={short.length} tone={short.length ? 'text-warn' : 'text-good'} sub={short.map((s) => s.label).join(', ') || 'none'} />
       </div>
+      {data.labor && (
+        <div className="rounded-[8px] border border-bad-line bg-bad-bg px-4 py-3 flex flex-wrap items-center gap-3">
+          <AlertOctagon size={18} className="text-bad shrink-0" />
+          <div className="flex-1 min-w-[260px]">
+            <div className="font-semibold text-bad">Unions demand a {Math.round(data.labor.pct * 100)}% pay rise for pilots and cabin crew</div>
+            <div className="text-sm text-ink-2">
+              Without an agreement, crews strike on {data.labor.deadline} ({data.labor.daysLeft} day{data.labor.daysLeft === 1 ? '' : 's'} left). If you refuse, the unions may back down, but they may also strike at once.
+            </div>
+          </div>
+          <ConfirmButton className="btn-ghost btn-sm" confirmText="Refuse and risk a strike?" onConfirm={() => cmd.run({ type: 'labor.respond', accept: false })}>
+            Refuse
+          </ConfirmButton>
+          <button className="btn-primary btn-sm" disabled={cmd.pending} onClick={() => cmd.run({ type: 'labor.respond', accept: true })}>
+            Accept +{Math.round(data.labor.pct * 100)}% pay
+          </button>
+        </div>
+      )}
+      {data.strikeUntil && (
+        <div className="rounded-[8px] border border-bad-line bg-bad-bg px-4 py-3 flex items-center gap-3">
+          <AlertOctagon size={18} className="text-bad shrink-0" />
+          <div className="text-sm">
+            <span className="font-semibold text-bad">Crew strike in progress</span>
+            <span className="text-ink-2"> until {data.strikeUntil}. Most flights are cancelled. Better pay and conditions prevent future disputes.</span>
+          </div>
+        </div>
+      )}
       <StaffingBoard cats={data.categories} />
       <Tabs
         value={tab}

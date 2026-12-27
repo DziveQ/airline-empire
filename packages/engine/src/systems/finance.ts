@@ -331,6 +331,8 @@ export function closeDay(state: WorldState, c: Company, day: number): DayFinance
     cash: c.cash,
     fleet,
     valuation: 0,
+    sat: c.todayStats.pax > 0 ? +(c.todayStats.satisfactionSum / (c.todayStats.pax + (c.todayStats.cancelledPax ?? 0))).toFixed(2) : undefined,
+    feedback: c.todayStats.feedback ? Object.fromEntries(Object.entries(c.todayStats.feedback).map(([k, v]) => [k, Math.round(v)])) : undefined,
   };
   c.history.push(rec);
   if (c.history.length > 730) c.history.splice(0, c.history.length - 730);

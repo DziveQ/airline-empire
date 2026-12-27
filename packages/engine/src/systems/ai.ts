@@ -3,7 +3,7 @@
  * (route estimator, their own finances) and act only through
  * executeCommand, so they obey exactly the same economic rules.
  */
-import type { AIProfile, Company, Positioning, WorldState } from '../types';
+import type { AIProfile, Company, Positioning, Route, WorldState } from '../types';
 import { AIRPORT_LIST, AIRPORTS } from '../data/airports';
 import { MODELS, presetConfig, type AircraftModel } from '../data/aircraft';
 import { TECHS, UPGRADES, FACILITIES, facilityCost, type FacilityId } from '../data/progression';
@@ -19,6 +19,8 @@ import { requirements, CATEGORIES } from './workforce';
 import { leaseQuote, newPrice, cCheckDue, cCheckCost } from './fleet';
 import { LONG_HAUL_KM, weeklyBusyMinutes, weeklyCapMinutes } from './schedule';
 import { POSITIONING_PRICE } from './company';
+import { pushNews } from './ledger';
+import { attemptTakeover } from './corporate';
 
 export interface Personality {
   id: string;
@@ -203,6 +205,37 @@ export function aiExpand(state: WorldState, c: Company, instant = false): boolea
   return true;
 }
 
+/** How much an AI airline cuts its economy fare when a rival undercuts it, by personality. */
+const FARE_WAR_TARGET: Record<string, number> = { aggressive_lcc: 0.97, lcc: 0.99, regional: 1.03, flag_carrier: 1.1, premium_intl: 1.15, conservative: 1.05, cargo: 1.1 };
+
+/** The cheapest rival on the same airport pair, if it undercuts us enough to answer. */
+export function fareResponse(state: WorldState, c: Company, r: Route, lf: number): { k: number; rival: Company; rivalY: number } | null {
+  let best: Route | null = null;
+  for (const o of Object.values(state.routes)) {
+    if (o.companyId === c.id || state.companies[o.companyId]?.status !== 'active') continue;
+    const same = (o.origin === r.origin && o.destination === r.destination) || (o.origin === r.destination && o.destination === r.origin);
+    if (same && (!best || o.prices.Y < best.prices.Y || (o.prices.Y === best.prices.Y && o.id < best.id))) best = o;
+  }
+  if (!best || best.prices.Y >= r.prices.Y * 0.92 || lf >= 0.85) return null;
+  const personality = c.ai?.personality ?? 'regional';
+  if (personality === 'conservative' && lf >= 0.7) return null;
+  const target = best.prices.Y * (FARE_WAR_TARGET[personality] ?? 1.03);
+  if (target >= r.prices.Y) return null;
+  // At most a 15% cut per weekly review.
+  return { k: Math.max(0.85, target / r.prices.Y), rival: state.companies[best.companyId], rivalY: best.prices.Y };
+}
+
+/** News when an AI airline prices at or below a rival on a shared route (at most every 60 days per pair). */
+function announceFareWar(state: WorldState, c: Company, r: Route, rival: Company, y: number, rivalY: number): void {
+  const ai = c.ai!;
+  const key = [r.origin, r.destination].sort().join('-');
+  const day = dayOf(state.tick);
+  ai.fareWars ??= {};
+  if (day - (ai.fareWars[key] ?? -999) < 60) return;
+  ai.fareWars[key] = day;
+  pushNews(state, { category: 'competitor', headline: `${c.name} starts a fare war on ${key}`, body: `${c.name} cuts economy fares to ${Math.round(y / 100)} USD, matching or beating ${rival.name} at ${Math.round(rivalY / 100)} USD.`, companyId: c.id });
+}
+
 function adjustPrices(state: WorldState, c: Company): void {
   for (const r of Object.values(state.routes)) {
     if (r.companyId !== c.id) continue;
@@ -219,9 +252,15 @@ function adjustPrices(state: WorldState, c: Company): void {
     else if (lf > 0.86) k = 1.015;
     else if (lf < 0.6) k = 0.95;
     else if (lf < 0.72) k = 0.98;
-    if (k === 1) continue;
+    // Competitive response: a rival undercutting us on the same airport pair.
+    const war = fareResponse(state, c, r, lf);
+    const kY = war ? Math.min(k, war.k) : k;
+    if (k === 1 && kY === 1) continue;
+    const kPremium = kY < k ? Math.min(k, Math.sqrt(kY)) : k;
     const bound = (cls: 'F' | 'J' | 'Y', v: number) => Math.max(ref[cls] * infl * 100 * 0.55, Math.min(ref[cls] * infl * 100 * 1.5, v));
-    executeCommand(state, c.id, { type: 'route.setPrices', routeId: r.id, F: cents(bound('F', r.prices.F * k)), J: cents(bound('J', r.prices.J * k)), Y: cents(bound('Y', r.prices.Y * k)) });
+    const Y = cents(bound('Y', r.prices.Y * kY));
+    executeCommand(state, c.id, { type: 'route.setPrices', routeId: r.id, F: cents(bound('F', r.prices.F * kPremium)), J: cents(bound('J', r.prices.J * kPremium)), Y });
+    if (war && Y <= war.rivalY) announceFareWar(state, c, r, war.rival, Y, war.rivalY);
   }
 }
 
@@ -288,7 +327,9 @@ function handleDistress(state: WorldState, c: Company): void {
   if (offer.maxAmount > need) {
     if (run(state, c, { type: 'finance.loan', amount: need, termMonths: 36 }).ok) return;
   }
-  // 2) shed worst performing aircraft
+  // 2) overdrawn for days with no bank willing to lend: a stronger rival may buy the airline
+  if (c.cash < 0 && c.negativeCashDays >= 3 && attemptTakeover(state, c)) return;
+  // 3) shed worst performing aircraft
   const fleet = Object.values(state.aircraft).filter((a) => a.companyId === c.id);
   fleet.sort((a, b) => a.perf.reduce((s, p) => s + p.revenue - p.cost, 0) - b.perf.reduce((s, p) => s + p.revenue - p.cost, 0));
   const worst = fleet[0];
@@ -388,6 +429,7 @@ export function aiDaily(state: WorldState, c: Company): void {
   if (!c.ai || c.status !== 'active') return;
   const day = dayOf(state.tick);
   const ai = c.ai;
+  if (c.labor) executeCommand(state, c.id, { type: 'labor.respond', accept: c.cash > 0 && trailing(c, 30).operating > 0 });
   staffing(state, c);
   maintenance(state, c);
   handleDistress(state, c);

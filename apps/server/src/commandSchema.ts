@@ -41,6 +41,7 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('staff.setSalary'), category, level: z.number().min(0.7).max(1.6) }),
   z.object({ type: z.literal('staff.setTraining'), category, level: int(0, 3) }),
   z.object({ type: z.literal('staff.promote'), count: int(1, 1000) }),
+  z.object({ type: z.literal('labor.respond'), accept: z.boolean() }),
   z.object({ type: z.literal('staff.autoHire') }),
   z.object({ type: z.literal('exec.hire'), candidateId: id, base: code.optional() }),
   z.object({ type: z.literal('exec.fire'), executiveId: id }),

@@ -106,8 +106,12 @@ export interface StaffCandidate {
   age: number;
 }
 
+/** Contract product. General freight is the default for saves before v0.3. */
+export type CargoKind = 'general' | 'express' | 'special' | 'ecommerce';
+
 export interface CargoContract {
   id: string;
+  kind?: CargoKind;
   origin: string;
   destination: string;
   kgPerWeek: number;
@@ -268,6 +272,16 @@ export interface Loan {
   aircraftId?: string;
 }
 
+/** Why passengers lost satisfaction. Values are passenger-weighted satisfaction points. */
+export type FeedbackCause = 'delay' | 'cancellation' | 'cabin' | 'condition' | 'service';
+
+/** A pay demand from the crew unions. Unanswered by the deadline, it becomes a strike. */
+export interface LaborDemand {
+  pct: number;
+  issuedTick: number;
+  deadlineTick: number;
+}
+
 export interface DayFinance {
   day: number;
   revenue: Cents;
@@ -282,6 +296,10 @@ export interface DayFinance {
   cash: Cents;
   fleet: number;
   valuation: Cents;
+  /** Average passenger satisfaction that day (absent before v0.3). */
+  sat?: number;
+  /** Lost satisfaction by cause (absent before v0.3). */
+  feedback?: Partial<Record<FeedbackCause, number>>;
 }
 
 export interface MonthFinance {
@@ -321,6 +339,8 @@ export interface AIProfile {
   leasePreference: number;
   lastExpansionDay: number;
   lastReviewDay: number;
+  /** Airport pair -> day this airline last started a fare war there (absent before v0.3). */
+  fareWars?: Record<string, number>;
 }
 
 export interface Company {
@@ -333,6 +353,8 @@ export interface Company {
   ai?: AIProfile;
   hqCountry: string;
   status: 'active' | 'bankrupt';
+  /** Set when the airline was taken over instead of liquidated (absent before v0.3). */
+  acquiredBy?: string;
   foundedDay: number;
   positioning: Positioning;
   cash: Cents;
@@ -353,7 +375,7 @@ export interface Company {
   maintenancePolicy: 'minimal' | 'standard' | 'intensive';
   /** Today's running ledger, closed into history at midnight. */
   ledger: Partial<Record<LedgerCategory, Cents>>;
-  todayStats: { pax: number; cargoKg: number; flights: number; seats: number; ask: number; rpk: number; delayed: number; cancelled: number; satisfactionSum: number };
+  todayStats: { pax: number; cargoKg: number; flights: number; seats: number; ask: number; rpk: number; delayed: number; cancelled: number; satisfactionSum: number; feedback?: Partial<Record<FeedbackCause, number>>; cancelledPax?: number };
   history: DayFinance[];
   months: MonthFinance[];
   monthAcc: Partial<Record<LedgerCategory, Cents>>;
@@ -368,6 +390,8 @@ export interface Company {
   ops: OpsFactors;
   /** Labor strike in progress until tick. */
   strikeUntilTick: number;
+  /** Open union pay demand, if any (absent before v0.3). */
+  labor?: LaborDemand | null;
   product: CabinProduct;
   campaigns: Campaign[];
   campaignsLaunched: number;

@@ -61,6 +61,17 @@ npm run dev
 - Missions (`systems/missions.ts`): a board of 4 contract offers refreshed every 30 days, up to 3 active. Targets scale with the airline's recent results. Rewards are cash and XP; failing at the deadline costs nothing but the chance.
 - Alliances: Polaris, Equinox and Zenith (max 6 members). Joining needs level 3, 3 aircraft and reputation 45, plus a fee and monthly dues. Members get demand and handling bonuses at partner bases and faster loyalty growth. AI airlines join and leave by the same rules.
 - More world events: volcanic ash closures, major events, oil glut, pilot poaching, cyber attacks (mitigated by research), bird strikes, ATC strikes and regional business booms. Annual industry awards.
+- v0.3 gameplay (UI overhaul phase 3, first part):
+  - Union pay demands: very low crew morale now leads to a union demand (4-10% pay rise, 5-day deadline) instead of a sudden strike. The `labor.respond` command accepts (crew salary levels rise, morale +12) or refuses (40% chance the unions back down with lower morale, otherwise an immediate strike). An unanswered demand becomes a strike at the deadline. AI airlines answer through the same command. Shown as a critical alert and a banner on Employees.
+  - Passenger feedback: every flight records which factors cost satisfaction (delays, cancellations, ageing cabins, worn aircraft, below-standard onboard service), using the same terms as the satisfaction formula. Daily average satisfaction and the causes are kept in `DayFinance.sat` and `DayFinance.feedback`. Passenger Experience shows a 30-day breakdown and a 90-day satisfaction trend.
+  - Competitor route overlap: the competitors view lists the airport pairs each airline shares with you, with weekly frequencies and economy fares.
+  - New events: government subsidies that halve an airport's charges for 3-6 months, and travel advisories that cut leisure demand to a country by about 45% for 1.5-5 months. Both revert when they expire.
+- v0.3 gameplay (phase 3, second part):
+  - AI fare wars: in its weekly price review, an AI airline checks the cheapest rival on the same airport pair (either direction). If the rival is more than 8% cheaper and the AI's flights are below 85% load factor, it cuts its economy fare towards a personality-based target (aggressive low-cost 97% of the rival's fare, flag carrier 110%, premium 115%, and so on), by at most 15% per review. Premium cabins follow by the square root of the cut. Financially conservative airlines only answer below 70% load factor. Pricing at or below the rival produces a "fare war" news item, at most every 60 days per pair (`AIProfile.fareWars`). In practice this mostly reacts to the player undercutting an AI route, because AI flights are usually full and AI airlines share few routes with each other. Logic: `fareResponse()` in `systems/ai.ts`.
+  - Cargo contract types (`CargoContract.kind`): general freight (as before), express parcels (1.6x rate, high penalties, small volumes, needs Express Logistics Network research), special freight such as pharma (1.9x rate, needs Cold Chain Certification) and e-commerce volume (0.95x rate, large volumes, long terms, low penalties, needs a Cargo Terminal at the origin base). `cargoKindBlocker()` in `systems/economy.ts` gives the reason a company cannot accept one; the Cargo page shows it. Older saves treat contracts without a kind as general freight.
+  - Takeovers (`systems/corporate.ts`): an AI airline that has been overdrawn for 3 days with no bank willing to lend, or that would otherwise be liquidated, can be bought by a healthy AI rival (not a cargo specialist) that can pay 30% of the target's book equity, absorb its cash position and keep a 60-day cash reserve, has at least 1.5 times the target's valuation, and stays at or below 80 aircraft combined. The buyer takes over aircraft, routes (duplicate airport pairs fold into its own route), bases, staff (weighted averages of skill, morale and pay), loans and cargo contracts. The target is marked `status: 'bankrupt'` with `acquiredBy`. Player airlines are never taken over. With the current balance AI airlines rarely run short of cash, so takeovers are rare until AI margins come down.
+  - Fix: expired cargo offers could be shown and accepted. The cargo view now hides them and `cargo.accept` rejects them.
+  - Fix: cancelled passengers were added to the satisfaction sum but not to the passenger count, so the daily average could exceed 100 and inflate satisfaction and service reputation. The count now includes them (`todayStats.cancelledPax`).
 - Progression: 62 research techs (new Human resources branch), 38 skills, 21 upgrades and 55 achievements.
 - Save upgrades: `STATE_VERSION` is 2 and `upgradeState()` fills new fields, so v1 saves keep loading.
 - AI competitors (8 airlines per world, 7 personalities) follow exactly the same commands and rules as the player:
@@ -72,7 +83,7 @@ npm run dev
 - Multiple worlds per user. The data model is multiplayer-ready: several human companies can share one world. World creation runs the setup wizard (name, code, color, HQ, strategy, difficulty).
 - The server-authoritative clock runs at 1x/2x/5x/10x (game hours per real second), with pause and "advance one day". Only the world creator controls time.
 - The clock never depends on the browser. It pauses automatically 10 s after the last client leaves, and the world unloads after 10 minutes idle.
-- Commands are validated with zod (all 45 command types) and logged to a CommandLog table.
+- Commands are validated with zod (all 46 command types) and logged to a CommandLog table.
 - Persistence:
   - A gzip JSON snapshot of the whole state. The 3 newest are kept.
   - Mirror tables (Company, DailyFinancial, NewsItem) are written in the same transaction.
@@ -153,7 +164,6 @@ Verified manually in the browser this session:
 - **npm audit**: 4 high-severity advisories in `effect` and `deepmerge-ts`. These are transitive dependencies of the Prisma CLI tooling, not used at runtime by the game.
 - **Multiplayer**: the data model and API support several human companies in one world, but there is no UI yet to invite or join another player's world.
 - **Mobile**: the UI is built for desktop widths (1280 px and up).
-- **Cargo contract offers**: the offers list can show contracts whose expiry date is already in the past. Check how `expiresDay` is set and pruned in the engine.
 - **Hot reload noise**: after Vite hot-reloads `api.ts`, the console can show one stale "Cannot read properties of null (reading 'close')" error from the old module. A full reload clears it.
 
 ## Remaining tasks
@@ -168,7 +178,7 @@ Verified manually in the browser this session:
 4. Code-split the web bundle: lazy-load the map, the 3D components and the chart-heavy sections.
 5. UI overhaul phases 2 to 4 (owner spec "Major UI/UX Overhaul & Content Expansion"):
    - Phase 2, visual content: done. Upgrades kept its existing card layout.
-   - Phase 3, gameplay: only systems that really exist in the engine. Do not add visuals that imply missing features.
+   - Phase 3, gameplay: union demands, passenger feedback, route overlap, two new events, AI fare wars, cargo contract types and AI takeovers are done. Candidates next: crew qualifications by aircraft type (type ratings, cost of fleet diversity), frequent flyer miles as a liability, the player buying a failing AI airline, research specialisations.
    - Phase 4, polish: motion, empty states, keyboard shortcuts.
 6. UI polish:
    - Onboarding tooltips and empty states on every section.

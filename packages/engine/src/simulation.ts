@@ -11,6 +11,7 @@ import { book, pushNews } from './systems/ledger';
 import { getModifiers, hasCapability } from './systems/modifiers';
 import { generateBookings, referenceFares } from './systems/demand';
 import { executeFlights } from './systems/flights';
+import { attemptTakeover } from './systems/corporate';
 import { closeDay, closeMonth, monthlyFinance, dailyFixedCosts, checkSolvency, declareBankruptcy, computeCreditRating } from './systems/finance';
 import { workforceDaily, refreshStaffMarket, executivesMonthly } from './systems/workforce';
 import { progressionDaily } from './systems/progression';
@@ -58,7 +59,7 @@ function endDay(state: WorldState, day: number): void {
     if (c.status !== 'active') continue;
     updateReputation(state, c);
     closeDay(state, c, day);
-    c.todayStats = { pax: 0, cargoKg: 0, flights: 0, seats: 0, ask: 0, rpk: 0, delayed: 0, cancelled: 0, satisfactionSum: 0 };
+    c.todayStats = { pax: 0, cargoKg: 0, flights: 0, seats: 0, ask: 0, rpk: 0, delayed: 0, cancelled: 0, satisfactionSum: 0, feedback: {}, cancelledPax: 0 };
   }
   if (day % 7 === 0) recordMarketShares(state, day);
 }
@@ -73,7 +74,8 @@ function updateReputation(state: WorldState, c: Company): void {
     r.punctuality = ema(r.punctuality, otp * 100, 0.04);
   }
   if (t.pax > 0) {
-    const sat = t.satisfactionSum / Math.max(1, t.pax);
+    // Cancelled passengers count too: their (low) scores are in satisfactionSum.
+    const sat = t.satisfactionSum / Math.max(1, t.pax + (t.cancelledPax ?? 0));
     c.satisfaction = ema(c.satisfaction, sat, 0.05);
     r.service = ema(r.service, c.satisfaction, 0.04);
   }
@@ -135,7 +137,8 @@ export function startDay(state: WorldState): void {
   }
   for (const c of Object.values(state.companies)) if (c.isAI && c.status === 'active') aiDaily(state, c);
   for (const c of Object.values(state.companies)) {
-    if (c.status === 'active' && checkSolvency(state, c)) declareBankruptcy(state, c);
+    // A failing AI airline may still be bought by a rival instead of liquidated.
+    if (c.status === 'active' && checkSolvency(state, c) && !attemptTakeover(state, c)) declareBankruptcy(state, c);
   }
   if (day % 7 === 0) settleCargoContracts(state);
   refreshSlots(state);

@@ -41,6 +41,7 @@ export function Cargo() {
             <thead>
               <tr>
                 <th>Lane</th>
+                <th>Type</th>
                 <th className="num">kg/week</th>
                 <th className="num">Rate</th>
                 <th className="num">Progress</th>
@@ -54,6 +55,7 @@ export function Cargo() {
                   <td className="font-mono">
                     {c.origin}-{c.destination} {!c.routeOpen && <Badge tone="red">No route!</Badge>}
                   </td>
+                  <td><KindBadge kind={c.kind} label={c.kindLabel} /></td>
                   <td className="num">{num(c.kgPerWeek)}</td>
                   <td className="num">{money(c.ratePerKg)}/kg</td>
                   <td className="num">
@@ -72,6 +74,7 @@ export function Cargo() {
           <thead>
             <tr>
               <th>Lane</th>
+              <th>Type</th>
               <th className="num">Distance</th>
               <th className="num">kg/week</th>
               <th className="num">Rate</th>
@@ -88,6 +91,7 @@ export function Cargo() {
                 <td className="font-mono">
                   {c.origin}-{c.destination} {c.routeOpen && <Badge tone="green">You fly this</Badge>}
                 </td>
+                <td><KindBadge kind={c.kind} label={c.kindLabel} /></td>
                 <td className="num">{num(c.distanceKm)} km</td>
                 <td className="num">{num(c.kgPerWeek)}</td>
                 <td className="num">{money(c.ratePerKg)}/kg</td>
@@ -96,7 +100,9 @@ export function Cargo() {
                 <td className="num">{money(c.penaltyPerKg)}/kg</td>
                 <td className="muted text-xs">{c.expires}</td>
                 <td className="text-right">
-                  {c.routeOpen ? (
+                  {c.blocker ? (
+                    <span className="inline-block max-w-[220px] whitespace-normal text-left text-xs text-ink-3">{c.blocker}</span>
+                  ) : c.routeOpen ? (
                     <button className="btn-primary btn-sm" disabled={cmd.pending || !data.certified} onClick={() => cmd.run({ type: 'cargo.accept', contractId: c.id })}>
                       Accept
                     </button>
@@ -138,5 +144,16 @@ export function Cargo() {
         )}
       </Card>
     </div>
+  );
+}
+
+const KIND_TONE: Record<string, 'slate' | 'blue' | 'amber' | 'green'> = { general: 'slate', express: 'amber', special: 'blue', ecommerce: 'green' };
+const KIND_SHORT: Record<string, string> = { general: 'General', express: 'Express', special: 'Special', ecommerce: 'E-commerce' };
+
+function KindBadge({ kind, label }: { kind: string; label: string }) {
+  return (
+    <span title={label}>
+      <Badge tone={KIND_TONE[kind] ?? 'slate'}>{KIND_SHORT[kind] ?? kind}</Badge>
+    </span>
   );
 }

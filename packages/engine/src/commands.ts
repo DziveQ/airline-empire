@@ -24,6 +24,7 @@ import { addAircraft, baseOpenCost, defaultPrices, newBase, routeOpenCost, POSIT
 import { setProduct, launchCampaign, cancelCampaign, joinAlliance, leaveAlliance } from './systems/commercial';
 import { acceptMission, abandonMission } from './systems/missions';
 import { DEFAULT_PRODUCT, CAMPAIGN_BY_ID, type CabinProduct } from './data/commercial';
+import { respondToUnion, cargoKindBlocker } from './systems/economy';
 
 export type Command =
   | { type: 'fleet.buyNew'; modelId: string; preset?: ConfigPreset; config?: CabinConfig; base: string; financing?: 'cash' | 'loan'; downPaymentPct?: number; loanTermMonths?: number }
@@ -52,6 +53,7 @@ export type Command =
   | { type: 'staff.setTraining'; category: WorkforceCategory; level: number }
   | { type: 'staff.promote'; count: number }
   | { type: 'staff.autoHire' }
+  | { type: 'labor.respond'; accept: boolean }
   | { type: 'exec.hire'; candidateId: string; base?: string }
   | { type: 'exec.fire'; executiveId: string }
   | { type: 'finance.loan'; amount: number; termMonths: number }
@@ -544,6 +546,11 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     return { ok: true, message: 'Training program updated.' };
   },
 
+  'labor.respond': (state, c, cmd) => {
+    assert(!!c.labor, 'There is no open union demand.');
+    return { ok: true, message: respondToUnion(state, c, cmd.accept) };
+  },
+
   'staff.promote': (state, c, cmd) => {
     const fo = c.workforce.firstOfficers;
     const pending = (fo.promotions ?? []).reduce((s, p) => s + p.count, 0);
@@ -680,8 +687,10 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
 
   'cargo.accept': (state, c, cmd) => {
     const ct = state.cargoContracts.find((x) => x.id === cmd.contractId);
-    assert(ct && !ct.companyId, 'Contract no longer available.');
+    assert(ct && !ct.companyId && ct.expiresDay > dayOf(state.tick), 'Contract no longer available.');
     assert(hasCapability(c, 'cargoOps'), 'Cargo contracts require the Cargo Operations Certificate.');
+    const blocker = cargoKindBlocker(c, ct.kind ?? 'general', ct.origin);
+    assert(!blocker, blocker ?? '');
     assert(Object.values(state.routes).some((r) => r.companyId === c.id && r.origin === ct.origin && r.destination === ct.destination), `Open the route ${ct.origin}-${ct.destination} first (it must depart your base at ${ct.origin}).`);
     assert(state.cargoContracts.filter((x) => x.companyId === c.id).length < 5, 'At most 5 active cargo contracts.');
     ct.companyId = c.id;

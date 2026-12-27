@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCommand, useView, type ViewData } from '../../api';
 import { money, num, pct } from '../../format';
-import { Badge, Bar2, Card, ConfirmButton, Empty, KV, PageHeader, Spinner, Stat } from '../../ui';
+import { Badge, Bar2, Card, ConfirmButton, Empty, KV, PageHeader, Spinner, Stat, Donut, NumberLine, SectionLabel, C } from '../../ui';
 
 type Data = ViewData['commercial'];
 type Product = Data['product'];
@@ -40,7 +40,47 @@ export function PassengerExperience() {
         <Stat label="Brand awareness" value={pct(data.awareness / 100)} sub="Share of travellers who know you" />
         <Stat label="Product running cost" value={money(data.effects.dailyCost * 100, { sign: true })} sub={`per day vs default, ${data.paxFleet} passenger aircraft`} tone={data.effects.dailyCost > 0 ? 'text-bad' : 'text-good'} />
       </div>
+      <FeedbackPanel data={data} />
       <ProductTab data={data} />
+    </div>
+  );
+}
+
+const FEEDBACK_COLOR: Record<string, string> = { delay: '#c98a12', cancellation: '#c0392b', cabin: '#6b7685', condition: '#6a52b8', service: '#12a4b6' };
+const FEEDBACK_HINT: Record<string, string> = {
+  delay: 'Improve punctuality: ground handling, check-in capacity, spare aircraft time.',
+  cancellation: 'Keep crews fully staffed and aircraft maintained.',
+  cabin: 'Older aircraft feel dated. Renew the fleet or refit cabins.',
+  condition: 'Aircraft below 50% condition upset passengers. Schedule checks.',
+  service: 'Your onboard product or positioning is below standard.',
+};
+
+/** Where satisfaction is lost, from the same factors the simulation uses to score each flight. */
+function FeedbackPanel({ data }: { data: Data }) {
+  const fb = data.feedback30.filter((f) => f.points > 0);
+  const total = fb.reduce((s, f) => s + f.perPax, 0);
+  return (
+    <div className="grid gap-2 xl:grid-cols-[1fr_1.3fr]">
+      <Card title="Passenger feedback · last 30 days">
+        {fb.length === 0 ? (
+          <Empty>No passenger feedback yet. It builds up as you fly.</Empty>
+        ) : (
+          <>
+            <Donut data={fb.map((f) => ({ label: f.label, value: f.perPax, color: FEEDBACK_COLOR[f.id] }))} height={130} format={(v) => `${v.toFixed(1)} pts`} centerValue={total.toFixed(1)} centerLabel="pts lost" />
+            <div className="mt-2 pt-2 border-t border-line-2 space-y-1">
+              <SectionLabel>Top complaint</SectionLabel>
+              <div className="text-sm">
+                <span className="font-semibold">{fb[0].label}</span>
+                <span className="text-ink-3"> · {FEEDBACK_HINT[fb[0].id]}</span>
+              </div>
+            </div>
+            <p className="text-xs text-ink-4 mt-2">Satisfaction points lost per passenger, by cause, against a fully satisfied flight.</p>
+          </>
+        )}
+      </Card>
+      <Card title="Satisfaction trend (90 days)">
+        {data.satHistory.length < 2 ? <Empty>Not enough history yet.</Empty> : <NumberLine data={data.satHistory} series={[{ key: 'satisfaction', label: 'Satisfaction', color: C.pax }]} format={(v) => v.toFixed(0)} />}
+      </Card>
     </div>
   );
 }

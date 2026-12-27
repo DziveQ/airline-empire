@@ -2,7 +2,7 @@
  * EconomyEngine and EventManager: business cycle, fuel, inflation, interest
  * rates, currencies, random world events and cargo contract offers.
  */
-import type { ActiveEvent, EconomyState, WorldState } from '../types';
+import type { ActiveEvent, EconomyState, WorldState, Company, CargoKind } from '../types';
 import type { RegionId } from '../data/countries';
 import { REGIONS } from '../data/countries';
 import { AIRPORT_LIST, AIRPORTS } from '../data/airports';
@@ -129,6 +129,10 @@ export function eventsDaily(state: WorldState): void {
     const ap = typeof ev.params.airport === 'string' ? state.airports[ev.params.airport] : undefined;
     if (ev.type === 'fuel_shortage' && ap) ap.fuelMultiplier = 1;
     if ((ev.type === 'tourism_boom' || ev.type === 'major_event') && ap) ap.tourismBoost = Math.max(1, ap.tourismBoost / Number(ev.params.factor));
+    if (ev.type === 'fee_incentive' && ap) ap.feeMultiplier = ap.feeMultiplier / Number(ev.params.factor);
+    if (ev.type === 'travel_advisory') {
+      for (const a of AIRPORT_LIST) if (a.country === ev.params.country) state.airports[a.code].tourismBoost /= Number(ev.params.factor);
+    }
     if (ev.type === 'production_delay') {
       for (const m of Object.values(MODELS)) if (m.manufacturer === ev.params.manufacturer) state.productionDelay[m.id] = Math.max(0, (state.productionDelay[m.id] ?? 0) - Number(ev.params.days));
     }
@@ -234,21 +238,83 @@ export function eventsDaily(state: WorldState): void {
     pushNews(state, { category: 'economy', headline: `Currency crisis in ${REGIONS[reg].name}`, body: 'The regional currency falls 20%. Outbound travel from the region becomes more expensive for residents.' });
   }
   moreEvents(state, relevance);
-  // Labor strikes at airlines with very low crew morale.
+  // Labor relations: very low crew morale leads to a union pay demand;
+  // an unanswered demand becomes a strike at the deadline.
   for (const c of Object.values(state.companies)) {
-    if (c.status !== 'active' || c.strikeUntilTick > tick) continue;
+    if (c.status !== 'active') continue;
+    if (c.labor) {
+      if (tick >= c.labor.deadlineTick) {
+        c.labor = null;
+        startCrewStrike(state, c, 'The pay deadline passed without an agreement.');
+      }
+      continue;
+    }
+    if (c.strikeUntilTick > tick) continue;
     const w = c.workforce;
     const m = Math.min(w.pilots.morale, w.firstOfficers.morale, w.cabinCrew.morale);
     if (m < 35 && chance(r, (35 - m) / 900)) {
-      const days = randInt(r, 2, 5);
-      c.strikeUntilTick = tick + days * 24;
-      for (const k of ['pilots', 'firstOfficers', 'cabinCrew'] as const) w[k].morale = Math.min(100, w[k].morale + 8);
-      pushNews(state, { category: c.isAI ? 'competitor' : 'warning', headline: `Crew strike at ${c.name}`, body: `Crews walk out over pay and working conditions for ${days} days. Most flights will be cancelled.`, companyId: c.id });
+      const pct = randInt(r, 4, 10);
+      c.labor = { pct: pct / 100, issuedTick: tick, deadlineTick: tick + LABOR_DEADLINE_DAYS * 24 };
+      pushNews(state, { category: c.isAI ? 'competitor' : 'warning', headline: `Unions at ${c.name} demand a ${pct}% pay rise`, body: `Pilots and cabin crew threaten to strike in ${LABOR_DEADLINE_DAYS} days unless pay improves.`, companyId: c.id });
     }
   }
 }
 
+export const LABOR_DEADLINE_DAYS = 5;
+const CREW_GROUPS = ['pilots', 'firstOfficers', 'cabinCrew'] as const;
+
+/** Crews walk out for a few days; most flights are cancelled (see flights.ts). */
+export function startCrewStrike(state: WorldState, c: Company, why: string): void {
+  const days = randInt(state.rng, 2, 5);
+  c.strikeUntilTick = state.tick + days * 24;
+  for (const k of CREW_GROUPS) c.workforce[k].morale = Math.min(100, c.workforce[k].morale + 8);
+  pushNews(state, { category: c.isAI ? 'competitor' : 'warning', headline: `Crew strike at ${c.name}`, body: `${why} Crews walk out for ${days} days and most flights will be cancelled.`, companyId: c.id });
+}
+
+/** Answer an open union demand. Accepting raises crew pay; refusing risks an immediate strike. */
+export function respondToUnion(state: WorldState, c: Company, accept: boolean): string {
+  const d = c.labor;
+  if (!d) return 'There is no open union demand.';
+  c.labor = null;
+  const w = c.workforce;
+  if (accept) {
+    for (const k of CREW_GROUPS) {
+      w[k].salaryLevel = clamp(+(w[k].salaryLevel * (1 + d.pct)).toFixed(3), 0.7, 1.6);
+      w[k].morale = clamp(w[k].morale + 12, 0, 100);
+    }
+    pushNews(state, { category: c.isAI ? 'competitor' : 'company', headline: `${c.name} agrees a pay deal with its crews`, body: `Pilot and cabin crew pay rises ${Math.round(d.pct * 100)}%. The strike threat is over.`, companyId: c.id });
+    return `Pay deal agreed: crew salaries +${Math.round(d.pct * 100)}%.`;
+  }
+  if (chance(state.rng, 0.4)) {
+    for (const k of CREW_GROUPS) w[k].morale = clamp(w[k].morale - 6, 0, 100);
+    pushNews(state, { category: c.isAI ? 'competitor' : 'company', headline: `Unions at ${c.name} back down`, body: 'The pay demand was rejected and crews returned to work, but morale fell further.', companyId: c.id });
+    return 'The unions backed down. Crew morale fell.';
+  }
+  startCrewStrike(state, c, 'Management rejected the pay demand.');
+  return 'The unions rejected your answer and called a strike.';
+}
+
 // ------------------------------------------------------------------ Cargo contracts
+
+/**
+ * Contract products. Rates and penalties are multiples of the general rate;
+ * volume is in units of 5 t per week. Express and special freight need
+ * research, e-commerce needs a cargo terminal at the origin base.
+ */
+export const CARGO_KINDS: Record<CargoKind, { label: string; rate: number; penalty: number; volume: [number, number]; weeks: [number, number]; requiresTech?: string; requiresTerminal?: boolean }> = {
+  general: { label: 'General freight', rate: 1, penalty: 0.5, volume: [4, 40], weeks: [8, 52] },
+  express: { label: 'Express parcels', rate: 1.6, penalty: 1.25, volume: [1, 8], weeks: [4, 16], requiresTech: 'log4' },
+  special: { label: 'Special freight (pharma, perishables)', rate: 1.9, penalty: 1.5, volume: [1, 6], weeks: [6, 26], requiresTech: 'log5' },
+  ecommerce: { label: 'E-commerce volume', rate: 0.95, penalty: 0.25, volume: [20, 60], weeks: [26, 78], requiresTerminal: true },
+};
+
+/** Why a company cannot take a contract of this kind, or null. */
+export function cargoKindBlocker(c: Company, kind: CargoKind, origin: string): string | null {
+  const p = CARGO_KINDS[kind];
+  if (p.requiresTech && !c.research.completed.includes(p.requiresTech)) return `${p.label} contracts need the ${p.requiresTech === 'log4' ? 'Express Logistics Network' : 'Cold Chain Certification'} research.`;
+  if (p.requiresTerminal && !((c.bases[origin]?.facilities.cargo ?? 0) >= 1)) return `${p.label} contracts need a Cargo Terminal at your ${origin} base.`;
+  return null;
+}
 
 export function refreshCargoContracts(state: WorldState): void {
   const day = dayOf(state.tick);
@@ -263,14 +329,18 @@ export function refreshCargoContracts(state: WorldState): void {
     if (d < 600 || d > 9000) continue;
     const ref = referenceFares(d).cargo;
     const rate = ref * randRange(state.rng, 1.1, 1.45) * state.economy.inflationIndex;
+    const roll = nextRandom(state.rng);
+    const kind: CargoKind = roll < 0.5 ? 'general' : roll < 0.7 ? 'express' : roll < 0.85 ? 'special' : 'ecommerce';
+    const p = CARGO_KINDS[kind];
     state.cargoContracts.push({
       id: newId(state, 'cc'),
+      kind,
       origin: a.code,
       destination: b.code,
-      kgPerWeek: randInt(state.rng, 4, 40) * 5000,
-      ratePerKg: cents(rate * 100),
-      weeks: randInt(state.rng, 8, 52),
-      penaltyPerKg: cents(rate * 50),
+      kgPerWeek: randInt(state.rng, p.volume[0], p.volume[1]) * 5000,
+      ratePerKg: cents(rate * p.rate * 100),
+      weeks: randInt(state.rng, p.weeks[0], p.weeks[1]),
+      penaltyPerKg: cents(rate * p.rate * p.penalty * 100),
       expiresDay: day + randInt(state.rng, 20, 45),
     });
   }
@@ -388,6 +458,23 @@ function moreEvents(state: WorldState, relevance: (code: string) => number): voi
     const reg = pick(r, REGION_IDS);
     e.regionDemand[reg] *= 1.08;
     pushNews(state, { category: 'economy', headline: `Investment boom in ${REGIONS[reg].name}`, body: 'New projects and trade deals lift travel demand across the region for the coming months.' });
+  }
+  // Government incentive: an airport halves its charges to attract airlines.
+  if (chance(r, 1 / 240)) {
+    const code = weightedAirport(state, (c) => (AIRPORTS[c].size <= 3 ? relevance(c) : 0.05));
+    const days = randInt(r, 90, 180);
+    const factor = 0.5;
+    state.airports[code].feeMultiplier *= factor;
+    addEvent(state, 'fee_incentive', days, { airport: code, factor }, `Government subsidy halves charges at ${AIRPORTS[code].city}`, `To win new air links, ${AIRPORTS[code].name} cuts landing and passenger charges by 50% for about ${Math.round(days / 30)} months.`, 'industry');
+  }
+  // Geopolitical travel advisory: leisure travel to one country collapses for a while.
+  if (chance(r, 1 / 450)) {
+    const code = weightedAirport(state, relevance);
+    const country = AIRPORTS[code].country;
+    const days = randInt(r, 45, 150);
+    const factor = 0.55;
+    for (const a of AIRPORT_LIST) if (a.country === country) state.airports[a.code].tourismBoost *= factor;
+    addEvent(state, 'travel_advisory', days, { country, factor }, `Travel advisories issued for ${country}`, `Political unrest prompts governments to warn against travel. Leisure demand to ${country} falls about 45% for roughly ${Math.round(days / 30)} months.`, 'economy');
   }
   // Annual industry awards
   if (day > 0 && day % 365 === 330) {

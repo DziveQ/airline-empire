@@ -202,6 +202,7 @@ export function upgradeState(state: WorldState): WorldState {
     if (!c.missions) c.missions = emptyMissionBoard(day + 1);
     if (c.allianceId === undefined) c.allianceId = null;
     if (c.allianceCooldownDay === undefined) c.allianceCooldownDay = 0;
+    if (c.labor === undefined) c.labor = null;
   }
   state.version = STATE_VERSION;
   return state;
