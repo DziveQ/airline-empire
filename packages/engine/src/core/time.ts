@@ -1,20 +1,17 @@
 /**
- * Game time. 1 tick = 1 game hour. Calendar uses 365-day years (no leap
- * days) so monthly and annual cycles are exact and deterministic.
- * The world always starts on Monday 1 January of `startYear`.
+ * Game time runs in real time: 1 game second = 1 real second, all in UTC.
+ *
+ * Internally a tick is one UTC hour counted from the world epoch. The epoch
+ * (`epochDay`, days since 1970-01-01) is always a Monday at 00:00 UTC, so
+ * `dayOf(tick) % 7` is the weekday (0 = Monday) and `hourOf(tick)` is the UTC
+ * hour. Calendar dates (months, leap years) come from the real UTC calendar.
  */
 export const HOURS_PER_DAY = 24;
+/** Average year length; used for ages and depreciation only. */
 export const DAYS_PER_YEAR = 365;
 export const MINUTES_PER_WEEK = 7 * 24 * 60;
-const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const MONTH_START: number[] = [];
-{
-  let acc = 0;
-  for (const d of MONTH_DAYS) {
-    MONTH_START.push(acc);
-    acc += d;
-  }
-}
+export const HOUR_MS = 3_600_000;
+export const DAY_MS = 86_400_000;
 export const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -33,57 +30,72 @@ export function dayOf(tick: number): number {
 }
 
 export function hourOf(tick: number): number {
-  return tick % HOURS_PER_DAY;
+  return ((tick % HOURS_PER_DAY) + HOURS_PER_DAY) % HOURS_PER_DAY;
 }
 
-export function toDate(tick: number, startYear: number): GameDate {
-  const absDay = dayOf(tick);
-  const year = startYear + Math.floor(absDay / DAYS_PER_YEAR);
-  const dayOfYear = absDay % DAYS_PER_YEAR;
-  let month = 11;
-  for (let m = 0; m < 12; m++) {
-    if (dayOfYear < MONTH_START[m] + MONTH_DAYS[m]) {
-      month = m;
-      break;
-    }
+/** The Monday on or before a UTC timestamp, as days since 1970-01-01. */
+export function mondayEpochDay(ms: number): number {
+  const day = Math.floor(ms / DAY_MS);
+  // 1970-01-01 was a Thursday (index 3 with Monday = 0).
+  return day - ((day + 3) % 7);
+}
+
+/** UTC timestamp of the start of a tick. */
+export function tickToMs(tick: number, epochDay: number): number {
+  return epochDay * DAY_MS + tick * HOUR_MS;
+}
+
+/** The tick that contains a UTC timestamp. */
+export function msToTick(ms: number, epochDay: number): number {
+  return Math.floor((ms - epochDay * DAY_MS) / HOUR_MS);
+}
+
+/** Calendar parts of one UTC day; cached because demand asks for them per city pair. */
+const dayCache = new Map<number, { year: number; month: number; day: number; dayOfYear: number }>();
+function calendarDay(unixDay: number) {
+  let hit = dayCache.get(unixDay);
+  if (!hit) {
+    const d = new Date(unixDay * DAY_MS);
+    const year = d.getUTCFullYear();
+    hit = { year, month: d.getUTCMonth(), day: d.getUTCDate(), dayOfYear: Math.round((unixDay * DAY_MS - Date.UTC(year, 0, 1)) / DAY_MS) };
+    if (dayCache.size > 5000) dayCache.clear();
+    dayCache.set(unixDay, hit);
   }
-  return {
-    year,
-    month,
-    day: dayOfYear - MONTH_START[month] + 1,
-    hour: hourOf(tick),
-    weekday: absDay % 7,
-    dayOfYear,
-    absDay,
-  };
+  return hit;
 }
 
-export function formatDate(tick: number, startYear: number, withHour = true): string {
-  const d = toDate(tick, startYear);
+export function toDate(tick: number, epochDay: number): GameDate {
+  const absDay = dayOf(tick);
+  const c = calendarDay(epochDay + absDay);
+  return { year: c.year, month: c.month, day: c.day, hour: hourOf(tick), weekday: ((absDay % 7) + 7) % 7, dayOfYear: c.dayOfYear, absDay };
+}
+
+export function formatDate(tick: number, epochDay: number, withHour = true): string {
+  const d = toDate(tick, epochDay);
   const base = `${d.day} ${MONTH_NAMES[d.month]} ${d.year}`;
   return withHour ? `${base} ${String(d.hour).padStart(2, '0')}:00` : base;
 }
 
-export function formatDay(absDay: number, startYear: number): string {
-  return formatDate(absDay * HOURS_PER_DAY, startYear, false);
+export function formatDay(absDay: number, epochDay: number): string {
+  return formatDate(absDay * HOURS_PER_DAY, epochDay, false);
 }
 
-/** Minute of the week (0 = Monday 00:00) at the start of a tick. */
+/** Minute of the week (0 = Monday 00:00 UTC) at the start of a tick. */
 export function minuteOfWeek(tick: number): number {
-  return ((dayOf(tick) % 7) * 24 + hourOf(tick)) * 60;
+  return ((((dayOf(tick) % 7) + 7) % 7) * 24 + hourOf(tick)) * 60;
 }
 
-/** True when the given absolute day is the first day of a month. */
-export function isMonthStartDay(absDay: number): boolean {
-  return MONTH_START.includes(absDay % DAYS_PER_YEAR);
+/** True when the given world day is the first day of a calendar month. */
+export function isMonthStartDay(absDay: number, epochDay: number): boolean {
+  return calendarDay(epochDay + absDay).day === 1;
 }
 
-/** Months elapsed since world start for an absolute day. */
-export function monthIndexOfDay(absDay: number): number {
-  const d = toDate(absDay * HOURS_PER_DAY, 0);
-  return d.year * 12 + d.month;
+/** Absolute month index (year * 12 + month) of a world day. */
+export function monthIndexOfDay(absDay: number, epochDay: number): number {
+  const c = calendarDay(epochDay + absDay);
+  return c.year * 12 + c.month;
 }
 
-export function monthLabel(monthIndex: number, startYear: number): string {
-  return `${MONTH_NAMES[monthIndex % 12]} ${startYear + Math.floor(monthIndex / 12)}`;
+export function monthLabel(monthIndex: number): string {
+  return `${MONTH_NAMES[monthIndex % 12]} ${Math.floor(monthIndex / 12)}`;
 }

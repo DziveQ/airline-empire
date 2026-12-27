@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, ArrowLeft, Calculator } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
-import { api, useCommand, useGame, useView, type ViewData } from '../../api';
+import { Plus, ArrowLeft } from 'lucide-react';
+import { useCommand, useGame, useView, type ViewData } from '../../api';
 import { money, num, pct, tone } from '../../format';
-import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, NumberLine, MoneyArea, Badge, Donut, SimpleBars, C } from '../../ui';
+import { Card, PageHeader, PageHero, HeroStat, Spinner, Empty, Stat, KV, ConfirmButton, Field, NumberLine, MoneyArea, Badge, Donut, SimpleBars, C } from '../../ui';
 import { AirlineLogo } from '../../art/AirlineLogo';
 import { MapCanvas } from '../MapCanvas';
 import type { SectionProps } from '../Shell';
+import { RoutePlanner } from './RoutePlanner';
 
 export function Routes({ param }: SectionProps) {
   if (param?.startsWith('new')) return <RoutePlanner initialDest={param.split(':')[1]} />;
@@ -31,15 +31,23 @@ function RouteList() {
   );
   return (
     <div className="space-y-2">
-      <PageHeader
+      <PageHero
+        photo="landing"
+        kicker="Network planning"
         title="Routes"
-        subtitle={`${rows.length} routes · last 7 days: ${money(total.rev)} revenue, ${money(total.rev - total.cost, { sign: true })} flight profit, ${num(total.pax)} passengers`}
+        subtitle="Every route you fly with its traffic, fares and flight-level profit."
         actions={
           <button className="btn-primary" onClick={() => goto('routes', 'new')}>
             <Plus size={16} /> Plan new route
           </button>
         }
-      />
+      >
+        <HeroStat label="Routes" value={rows.length} sub={`${rows.filter((r) => r.weeklyFlights === 0).length} without aircraft`} />
+        <HeroStat label="Revenue · 7 days" value={money(total.rev)} />
+        <HeroStat label="Flight profit · 7 days" value={money(total.rev - total.cost, { sign: true })} tone={total.rev >= total.cost ? 'text-[#5fd394]' : 'text-[#ff8a7e]'} />
+        <HeroStat label="Passengers · 7 days" value={num(total.pax)} />
+        <HeroStat label="Weekly round trips" value={num(rows.reduce((s2, r) => s2 + r.weeklyFlights, 0))} />
+      </PageHero>
       <Card bodyClass="overflow-x-auto">
         {rows.length === 0 ? (
           <Empty>You do not fly any routes yet. Plan your first route to start earning.</Empty>
@@ -92,262 +100,29 @@ function RouteList() {
           </table>
         )}
       </Card>
+      {rows.length > 0 && <NetworkStrip />}
       <p className="text-xs text-ink-4">Route profit is flight-level (revenue minus fuel, fees, handling, catering, maintenance and distribution). Leases, salaries and overheads are company-level costs shown in Finance.</p>
     </div>
   );
 }
 
-// ------------------------------------------------------------------ Planner
-
-type Estimate = {
-  distanceKm: number;
-  blockMin: number;
-  rotationHours: number;
-  feasible: boolean;
-  reason?: string;
-  marketDailyPax: number;
-  segments: Record<string, number>;
-  expectedDailyPax: number;
-  seatsPerDay: number;
-  loadFactor: number;
-  revenueWeek: number;
-  flightCostWeek: number;
-  ownershipWeek: number;
-  crewWeek: number;
-  profitWeek: number;
-  breakEvenLoadFactor: number;
-  prices: { F: number; J: number; Y: number; cargo: number };
-  competitors: { companyId: string; name: string; code: string; color: string; weeklyFlights: number; seatsPerWeek: number; prices: { F: number; J: number; Y: number }; isYou: boolean }[];
-  accuracy: number;
-};
-
-const SEG_LABEL: Record<string, string> = { premium: 'Premium (F)', businessJ: 'Business (J)', leisureJ: 'Premium leisure (J)', businessY: 'Business (Y)', leisureY: 'Leisure (Y)', budget: 'Budget (Y)' };
-
-function RoutePlanner({ initialDest }: { initialDest?: string }) {
-  const { worldId, goto } = useGame();
+/** The airline's own route network on the map, under the route table. */
+function NetworkStrip() {
+  const { goto } = useGame();
   const airports = useView('airports');
-  const fleet = useView('fleet');
-  const market = useView('market');
-  const hubs = useView('hubs');
-  const cmd = useCommand();
-  const bases = hubs.data?.bases.map((b) => b.airport) ?? [];
-  const [origin, setOrigin] = useState('');
-  const [dest, setDest] = useState(initialDest ?? '');
-  const [search, setSearch] = useState('');
-  const [modelId, setModelId] = useState('');
-  const [aircraftId, setAircraftId] = useState('');
-  const [freq, setFreq] = useState(7);
-  const [prices, setPrices] = useState<{ F: number; J: number; Y: number; cargo: number } | null>(null);
-
-  useEffect(() => {
-    if (!origin && bases.length) setOrigin(bases[0]);
-  }, [bases, origin]);
-  useEffect(() => {
-    if (!modelId && fleet.data?.length) setModelId(fleet.data[0].modelId);
-    else if (!modelId && market.data) setModelId(market.data.newAircraft.find((m) => m.allowed && m.category === 'narrowbody')?.id ?? '');
-  }, [fleet.data, market.data, modelId]);
-
-  const aircraftOfModel = (fleet.data ?? []).filter((a) => a.modelId === modelId);
-  const chosenAircraft = aircraftOfModel.find((a) => a.id === aircraftId);
-  const config = chosenAircraft?.config ?? aircraftOfModel[0]?.config;
-  const ready = !!(origin && dest && modelId && origin !== dest);
-
-  const est = useQuery({
-    queryKey: ['estimate', worldId, origin, dest, modelId, freq, prices, config],
-    queryFn: () => api<Estimate>(`/worlds/${worldId}/estimate`, { body: { origin, destination: dest, modelId, weeklyRoundTrips: freq, prices: prices ?? undefined, config } }),
-    enabled: ready,
-    retry: false,
-  });
-  const destDetail = useView('airport', dest || undefined, !!dest);
-  const openCost = destDetail.data?.routeCostFrom.find((x) => x.base === origin)?.cost;
-
-  const destList = useMemo(() => {
-    const q = search.toLowerCase();
-    return (airports.data ?? [])
-      .filter((a) => a.code !== origin && a.open && (!q || `${a.code} ${a.city} ${a.name} ${a.countryName}`.toLowerCase().includes(q)))
-      .sort((a, b) => b.size - a.size)
-      .slice(0, 40);
-  }, [airports.data, search, origin]);
-
-  if (!airports.data || !fleet.data || !market.data || !hubs.data) return <Spinner />;
-  const e = est.data;
-  const models = market.data.newAircraft.filter((m) => m.allowed);
-  const ownModels = new Set(fleet.data.map((a) => a.modelId));
-
-  const open = async (assign: boolean) => {
-    const r = await cmd.run({ type: 'route.open', origin, destination: dest });
-    if (!r.ok) return;
-    const routeId = r.data!.routeId as string;
-    if (prices) await cmd.run({ type: 'route.setPrices', routeId, F: prices.F, J: prices.J, Y: prices.Y, cargo: prices.cargo }, { quiet: true });
-    if (assign && aircraftId) await cmd.run({ type: 'schedule.add', aircraftId, routeId, count: freq });
-    goto('routes', routeId);
-  };
-
+  const map = useView('map');
+  const codes = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of map.data?.routes ?? []) if (r.own) { set.add(r.origin); set.add(r.destination); }
+    return [...set].sort();
+  }, [map.data]);
+  if (!airports.data) return null;
   return (
-    <div className="space-y-2">
-      <PageHeader
-        title="Plan new route"
-        subtitle="Estimates use the same demand model as the live simulation, with forecasting noise that shrinks as you research."
-        actions={
-          <button className="btn-ghost" onClick={() => goto('routes')}>
-            <ArrowLeft size={16} /> Routes
-          </button>
-        }
-      />
-      <div className="grid gap-2 xl:grid-cols-[380px_1fr]">
-        <Card title="Route">
-          <div className="space-y-2">
-            <Field label="Origin (your bases)">
-              <select className="input" value={origin} onChange={(ev) => setOrigin(ev.target.value)}>
-                {bases.map((b) => (
-                  <option key={b} value={b}>
-                    {b} - {airports.data!.find((a) => a.code === b)?.city}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Destination">
-              <input className="input mb-2" placeholder="Search airports..." value={search} onChange={(ev) => setSearch(ev.target.value)} />
-              <div className="max-h-48 overflow-y-auto border border-line">
-                {destList.map((a) => (
-                  <button key={a.code} onClick={() => setDest(a.code)} className={`w-full flex justify-between px-3 py-1.5 text-sm text-left cursor-pointer hover:bg-hover ${dest === a.code ? 'bg-sel text-accent' : ''}`}>
-                    <span>
-                      <span className="font-mono">{a.code}</span> {a.city}
-                    </span>
-                    <span className="muted text-xs">{a.countryName}</span>
-                  </button>
-                ))}
-              </div>
-            </Field>
-            <Field label="Aircraft type">
-              <select className="input" value={modelId} onChange={(ev) => { setModelId(ev.target.value); setAircraftId(''); }}>
-                {[...models].sort((a, b) => Number(ownModels.has(b.id)) - Number(ownModels.has(a.id))).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {ownModels.has(m.id) ? '★ ' : ''}
-                    {m.name} ({num(m.rangeKm)} km)
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Assign aircraft (optional)" hint="Pick one of your aircraft to schedule it immediately.">
-              <select className="input" value={aircraftId} onChange={(ev) => setAircraftId(ev.target.value)}>
-                <option value="">- none -</option>
-                {aircraftOfModel.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.registration} · {a.base} · {pct(a.utilization)} used
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={`Weekly round trips: ${freq}`}>
-              <input type="range" min={1} max={28} value={freq} onChange={(ev) => setFreq(Number(ev.target.value))} className="w-full accent-[#2c5d93]" />
-            </Field>
-            {e && (
-              <div className="grid grid-cols-4 gap-2">
-                {(['Y', 'J', 'F', 'cargo'] as const).map((k) => (
-                  <Field key={k} label={k === 'cargo' ? 'Cargo ¢/kg' : `${k} fare $`}>
-                    <input
-                      className="input px-2"
-                      type="number"
-                      value={k === 'cargo' ? (prices ?? e.prices).cargo : Math.round((prices ?? e.prices)[k] / 100)}
-                      onChange={(ev) => {
-                        const base = prices ?? e.prices;
-                        const v = Math.max(0, Number(ev.target.value) || 0);
-                        setPrices({ ...base, [k]: k === 'cargo' ? Math.round(v) : Math.round(v * 100) });
-                      }}
-                    />
-                  </Field>
-                ))}
-              </div>
-            )}
-            {prices && (
-              <button className="text-xs text-accent cursor-pointer" onClick={() => setPrices(null)}>
-                Reset to recommended prices
-              </button>
-            )}
-          </div>
-        </Card>
-        <div className="space-y-2">
-          <MapCanvas airports={airports.data} showCompetitors={false} showAllAirports={false} selected={dest || null} onSelect={(c) => c && c !== origin && setDest(c)} highlight={ready ? [[origin, dest]] : []} height="h-[300px]" legend={false} fitTo={origin ? [origin] : undefined} />
-          {!ready ? (
-            <Card>
-              <Empty>
-                <Calculator className="inline mr-1" size={16} /> Choose a destination to see the estimate.
-              </Empty>
-            </Card>
-          ) : est.isLoading ? (
-            <Spinner label="Estimating..." />
-          ) : est.error ? (
-            <Card>
-              <div className="text-bad text-sm">{est.error.message}</div>
-            </Card>
-          ) : e ? (
-            <>
-              {!e.feasible && <div className="card p-2 border-bad-line text-bad text-sm">Not feasible: {e.reason}</div>}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <Stat label="Distance / block" value={`${num(e.distanceKm)} km`} sub={`${Math.floor(e.blockMin / 60)}h ${Math.round(e.blockMin % 60)}m block · ${e.rotationHours.toFixed(1)}h rotation`} />
-                <Stat label="Market (daily, both ways)" value={num(e.marketDailyPax)} sub={`You capture ~${num(e.expectedDailyPax)} pax/day`} />
-                <Stat label="Expected load factor" value={pct(e.loadFactor)} sub={`Break-even ${pct(Math.min(1.5, e.breakEvenLoadFactor))}`} tone={e.loadFactor >= e.breakEvenLoadFactor ? 'text-good' : 'text-bad'} />
-                <Stat label="Profit / week" value={money(e.profitWeek, { sign: true })} tone={tone(e.profitWeek)} sub={`Accuracy ±${pct(1 - e.accuracy)}`} />
-              </div>
-              <div className="grid gap-2 lg:grid-cols-2">
-                <Card title="Weekly economics">
-                  <KV k="Revenue" v={money(e.revenueWeek)} />
-                  <KV k="Flight costs (fuel, fees, handling, maintenance...)" v={money(-e.flightCostWeek)} />
-                  <KV k="Aircraft ownership (lease-equivalent)" v={money(-e.ownershipWeek)} />
-                  <KV k="Crew" v={money(-e.crewWeek)} />
-                  <KV k={<span className="font-semibold text-ink">Profit</span>} v={<span className={tone(e.profitWeek)}>{money(e.profitWeek, { sign: true })}</span>} />
-                  <KV k="One-time route opening cost" v={openCost === undefined ? '-' : money(openCost)} />
-                  <KV k="Recommended fares (Y / J / F)" v={`${money(e.prices.Y)} / ${money(e.prices.J)} / ${money(e.prices.F)}`} />
-                </Card>
-                <Card title="Demand by segment (daily)">
-                  {Object.entries(e.segments).map(([k, v]) => (
-                    <KV key={k} k={SEG_LABEL[k] ?? k} v={num(v)} />
-                  ))}
-                </Card>
-              </div>
-              <Card title="Competition on this market">
-                {e.competitors.length === 0 ? (
-                  <div className="text-sm text-ink-3">No simulated airline flies this route directly (incumbent carriers still take part of the market).</div>
-                ) : (
-                  <table className="tbl">
-                    <thead>
-                      <tr>
-                        <th>Airline</th>
-                        <th className="num">Weekly flights</th>
-                        <th className="num">Seats/week</th>
-                        <th className="num">Y</th>
-                        <th className="num">J</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {e.competitors.map((c) => (
-                        <tr key={c.companyId}>
-                          <td>
-                            <span className="inline-block h-2 w-2 mr-2" style={{ background: c.color }} />
-                            {c.name} {c.isYou && <Badge tone="blue">You</Badge>}
-                          </td>
-                          <td className="num">{c.weeklyFlights}</td>
-                          <td className="num">{num(c.seatsPerWeek)}</td>
-                          <td className="num">{money(c.prices.Y)}</td>
-                          <td className="num">{money(c.prices.J)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </Card>
-              <div className="flex flex-wrap justify-end gap-2">
-                <button className="btn-ghost" disabled={cmd.pending || !e.feasible} onClick={() => open(false)}>
-                  Open route only
-                </button>
-                <button className="btn-primary" disabled={cmd.pending || !e.feasible || !aircraftId} onClick={() => open(true)} title={aircraftId ? undefined : 'Select an aircraft to assign'}>
-                  Open route & schedule {freq}x weekly
-                </button>
-              </div>
-            </>
-          ) : null}
-        </div>
+    <div className="relative h-[380px] overflow-hidden rounded-[10px] border border-navy-line">
+      <MapCanvas airports={airports.data} map={map.data} layers={{ competitorRoutes: true, allAirports: false, flights: true, congestion: false, demand: false }} height="h-full" frameClass="" fill legend={false} fitTo={codes.length ? codes : undefined} fitInset={[0, 0]} onSelectRoute={(r) => r?.own && goto('routes', r.id)} />
+      <div className="pointer-events-none absolute left-3 top-3 z-[2] rounded-[8px] border border-navy-line bg-navy/90 px-3 py-1.5">
+        <div className="text-sm font-semibold text-white">Your network</div>
+        <div className="text-[11px] text-navy-dim">Green routes are profitable, red are losing money, grey are rivals</div>
       </div>
     </div>
   );

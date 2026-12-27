@@ -3,6 +3,7 @@
  * company upgrades. Every entry produces modifier values (see
  * systems/modifiers.ts) or unlocks a capability; nothing is cosmetic.
  */
+import { TIMING, levelHours } from './timing';
 
 export type ModifierKey =
   | 'fuelEfficiency' // fraction of fuel burn saved
@@ -196,8 +197,8 @@ export const SKILLS: SkillNode[] = [
 
 export const SKILL_BY_ID: Record<string, SkillNode> = Object.fromEntries(SKILLS.map((s) => [s.id, s]));
 
-export function skillCost(node: SkillNode, level: number): { points: number; costK: number; days: number } {
-  return { points: level, costK: Math.round(node.baseCostK * Math.pow(level, 1.6)), days: 10 * level + 4 };
+export function skillCost(node: SkillNode, level: number): { points: number; costK: number; hours: number } {
+  return { points: level, costK: Math.round(node.baseCostK * Math.pow(level, 1.6)), hours: levelHours(TIMING.skillTrainingHours, level) };
 }
 
 // ---------------------------------------------------------------- Upgrades
@@ -205,37 +206,37 @@ export interface UpgradeDef {
   id: string;
   name: string;
   description: string;
-  levels: { costM: number; upkeepK: number; days: number; effects: Effects; unlocks?: Capability[] }[];
+  levels: { costM: number; upkeepK: number; effects: Effects; unlocks?: Capability[] }[];
   requiresTech?: string;
   requiresCapability?: Capability;
 }
 
-function lv(costM: number, upkeepK: number, days: number, effects: Effects, unlocks?: Capability[]) {
-  return { costM, upkeepK, days, effects, unlocks };
+function lv(costM: number, upkeepK: number, effects: Effects, unlocks?: Capability[]) {
+  return { costM, upkeepK, effects, unlocks };
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'revenue_mgmt', name: 'Revenue Management Software', description: 'Booking-class controls lift yields. Level 2 unlocks automatic pricing.', levels: [lv(2, 40, 14, { yieldBonus: 0.02 }), lv(6, 100, 30, { yieldBonus: 0.02 }, ['autoPricing']), lv(15, 220, 45, { yieldBonus: 0.02 }), lv(35, 450, 60, { yieldBonus: 0.02 })] },
-  { id: 'auto_sched', name: 'Automated Scheduling', description: 'Tighter schedules and smarter crew pairings.', levels: [lv(1.5, 30, 14, { turnaround: 0.03, crewEfficiency: 0.03 }), lv(5, 80, 30, { turnaround: 0.03, crewEfficiency: 0.03 }), lv(14, 180, 45, { turnaround: 0.03, crewEfficiency: 0.03, utilizationCap: 4 })] },
-  { id: 'adv_mx', name: 'Advanced Maintenance Systems', description: 'Digital maintenance records and planning.', levels: [lv(2, 40, 20, { maintenanceCost: 0.05, reliability: 0.04 }), lv(7, 110, 30, { maintenanceCost: 0.05, reliability: 0.04 }), lv(18, 240, 45, { maintenanceCost: 0.05, reliability: 0.04 })] },
-  { id: 'loyalty', name: 'Customer Loyalty Program', description: 'Frequent flyer program builds repeat business.', levels: [lv(3, 60, 30, { loyalty: 0.2, demandUtility: 0.02 }, ['loyaltyProgram']), lv(8, 140, 30, { loyalty: 0.2, demandUtility: 0.02 }), lv(20, 300, 45, { loyalty: 0.2, demandUtility: 0.02 }), lv(45, 600, 60, { loyalty: 0.2, demandUtility: 0.03 })] },
-  { id: 'premium_cabin', name: 'Premium Cabin Development', description: 'Premium products. Level 1 unlocks First class cabins.', levels: [lv(4, 50, 30, { premiumDemand: 0.06, satisfaction: 1 }, ['firstClass']), lv(10, 120, 45, { premiumDemand: 0.06, satisfaction: 1 }), lv(25, 260, 60, { premiumDemand: 0.08, satisfaction: 1 })] },
-  { id: 'digital_checkin', name: 'Digital Check-in', description: 'Online and kiosk check-in.', levels: [lv(0.8, 15, 10, { delayReduction: 0.04, satisfaction: 1, groundCost: 0.03 }), lv(3, 40, 20, { delayReduction: 0.04, satisfaction: 1, groundCost: 0.03 }), lv(8, 90, 30, { delayReduction: 0.04, satisfaction: 1, groundCost: 0.03 })] },
-  { id: 'baggage', name: 'Baggage Automation', description: 'Automated sorting and tracking reduce mishandled bags.', levels: [lv(1.5, 25, 20, { satisfaction: 1.5, groundCost: 0.03, turnaround: 0.02 }), lv(5, 70, 30, { satisfaction: 1.5, groundCost: 0.03, turnaround: 0.02 }), lv(12, 150, 45, { satisfaction: 1.5, groundCost: 0.03, turnaround: 0.02 })] },
-  { id: 'ground_ops', name: 'Improved Ground Operations', description: 'Modern ground equipment and processes.', levels: [lv(1.2, 25, 14, { turnaround: 0.04, delayReduction: 0.03 }), lv(4, 60, 30, { turnaround: 0.04, delayReduction: 0.03 }), lv(10, 130, 45, { turnaround: 0.04, delayReduction: 0.03 })] },
-  { id: 'crew_mgmt', name: 'Advanced Crew Management', description: 'Rostering software reduces crew needs and fatigue.', levels: [lv(1.5, 30, 14, { crewEfficiency: 0.05 }), lv(5, 80, 30, { crewEfficiency: 0.05 }), lv(13, 170, 45, { crewEfficiency: 0.05 })] },
-  { id: 'fuel_opt', name: 'Fuel Optimization Suite', description: 'Fuel monitoring and pilot feedback.', levels: [lv(2, 35, 14, { fuelEfficiency: 0.02 }), lv(6, 90, 30, { fuelEfficiency: 0.02 }), lv(16, 200, 45, { fuelEfficiency: 0.02 })] },
-  { id: 'ai_forecast', name: 'AI Demand Forecasting Suite', description: 'Better forecasts and price recommendations.', requiresTech: 'ai1', levels: [lv(3, 60, 20, { forecastAccuracy: 0.2, yieldBonus: 0.015 }), lv(9, 140, 30, { forecastAccuracy: 0.2, yieldBonus: 0.015 }), lv(22, 300, 45, { forecastAccuracy: 0.2, yieldBonus: 0.015 })] },
-  { id: 'cargo_sys', name: 'Cargo Management System', description: 'Cargo booking and capacity control.', requiresCapability: 'cargoOps', levels: [lv(2, 40, 20, { cargoRevenue: 0.05, cargoCost: 0.05 }), lv(6, 100, 30, { cargoRevenue: 0.05, cargoCost: 0.05 }), lv(15, 220, 45, { cargoRevenue: 0.05, cargoCost: 0.05 })] },
-  { id: 'training_academy', name: 'Training Academy', description: 'In-house academy accelerates staff development.', levels: [lv(2.5, 50, 30, { trainingSpeed: 0.25 }), lv(8, 120, 45, { trainingSpeed: 0.25 }), lv(20, 260, 60, { trainingSpeed: 0.3 })] },
-  { id: 'ops_center', name: 'Network Operations Center', description: '24/7 control room for the whole network.', levels: [lv(2.5, 50, 20, { delayReduction: 0.04, reliability: 0.02 }), lv(7, 120, 30, { delayReduction: 0.04, reliability: 0.02 }), lv(18, 250, 45, { delayReduction: 0.04, reliability: 0.02 })] },
-  { id: 'lounge_network', name: 'Lounge Partnership Network', description: 'Contract lounges at outstations for premium travellers.', levels: [lv(1.5, 45, 14, { premiumDemand: 0.03, satisfaction: 1 }), lv(5, 110, 30, { premiumDemand: 0.03, satisfaction: 1 }), lv(12, 230, 45, { premiumDemand: 0.03, satisfaction: 1 })] },
-  { id: 'corporate_sales', name: 'Corporate Sales Team', description: 'Account managers sign corporate travel contracts.', levels: [lv(1, 40, 14, { yieldBonus: 0.01, demandUtility: 0.015 }), lv(4, 90, 30, { yieldBonus: 0.01, demandUtility: 0.015 }), lv(11, 190, 45, { yieldBonus: 0.01, demandUtility: 0.015 })] },
-  { id: 'ancillary_store', name: 'Ancillary Web Store', description: 'Sell seats, bags, meals and upgrades online.', levels: [lv(0.8, 20, 14, { ancillary: 0.08 }), lv(3, 50, 20, { ancillary: 0.08 }), lv(8, 110, 30, { ancillary: 0.08 })] },
-  { id: 'flight_sim', name: 'Flight Simulator Center', description: 'Own full-flight simulators for type ratings and recurrent checks.', levels: [lv(4, 70, 45, { trainingSpeed: 0.15, crewEfficiency: 0.02 }), lv(10, 150, 60, { trainingSpeed: 0.15, crewEfficiency: 0.02 }), lv(24, 300, 75, { trainingSpeed: 0.15, crewEfficiency: 0.02 })] },
-  { id: 'green_program', name: 'Fleet Sustainability Office', description: 'Emissions reporting, SAF purchasing and efficiency targets.', requiresTech: 'sus1', levels: [lv(1.5, 30, 20, { carbonCost: 0.08, fuelEfficiency: 0.005 }), lv(5, 70, 30, { carbonCost: 0.08, fuelEfficiency: 0.005 }), lv(12, 150, 45, { carbonCost: 0.08, fuelEfficiency: 0.005 })] },
-  { id: 'data_warehouse', name: 'Enterprise Data Warehouse', description: 'One source of truth for every operational and commercial metric.', levels: [lv(1.5, 35, 20, { forecastAccuracy: 0.15, adminCost: 0.02 }), lv(5, 80, 30, { forecastAccuracy: 0.15, adminCost: 0.02 }), lv(13, 170, 45, { forecastAccuracy: 0.15, adminCost: 0.02 })] },
-  { id: 'research_lab', name: 'Research Laboratory', description: 'Dedicated R&D facility increases research output.', levels: [lv(3, 60, 30, { researchSpeed: 0.2 }), lv(10, 150, 45, { researchSpeed: 0.25 }), lv(25, 320, 60, { researchSpeed: 0.3 })] },
+  { id: 'revenue_mgmt', name: 'Revenue Management Software', description: 'Booking-class controls lift yields. Level 2 unlocks automatic pricing.', levels: [lv(2, 40, { yieldBonus: 0.02 }), lv(6, 100, { yieldBonus: 0.02 }, ['autoPricing']), lv(15, 220, { yieldBonus: 0.02 }), lv(35, 450, { yieldBonus: 0.02 })] },
+  { id: 'auto_sched', name: 'Automated Scheduling', description: 'Tighter schedules and smarter crew pairings.', levels: [lv(1.5, 30, { turnaround: 0.03, crewEfficiency: 0.03 }), lv(5, 80, { turnaround: 0.03, crewEfficiency: 0.03 }), lv(14, 180, { turnaround: 0.03, crewEfficiency: 0.03, utilizationCap: 4 })] },
+  { id: 'adv_mx', name: 'Advanced Maintenance Systems', description: 'Digital maintenance records and planning.', levels: [lv(2, 40, { maintenanceCost: 0.05, reliability: 0.04 }), lv(7, 110, { maintenanceCost: 0.05, reliability: 0.04 }), lv(18, 240, { maintenanceCost: 0.05, reliability: 0.04 })] },
+  { id: 'loyalty', name: 'Customer Loyalty Program', description: 'Frequent flyer program builds repeat business.', levels: [lv(3, 60, { loyalty: 0.2, demandUtility: 0.02 }, ['loyaltyProgram']), lv(8, 140, { loyalty: 0.2, demandUtility: 0.02 }), lv(20, 300, { loyalty: 0.2, demandUtility: 0.02 }), lv(45, 600, { loyalty: 0.2, demandUtility: 0.03 })] },
+  { id: 'premium_cabin', name: 'Premium Cabin Development', description: 'Premium products. Level 1 unlocks First class cabins.', levels: [lv(4, 50, { premiumDemand: 0.06, satisfaction: 1 }, ['firstClass']), lv(10, 120, { premiumDemand: 0.06, satisfaction: 1 }), lv(25, 260, { premiumDemand: 0.08, satisfaction: 1 })] },
+  { id: 'digital_checkin', name: 'Digital Check-in', description: 'Online and kiosk check-in.', levels: [lv(0.8, 15, { delayReduction: 0.04, satisfaction: 1, groundCost: 0.03 }), lv(3, 40, { delayReduction: 0.04, satisfaction: 1, groundCost: 0.03 }), lv(8, 90, { delayReduction: 0.04, satisfaction: 1, groundCost: 0.03 })] },
+  { id: 'baggage', name: 'Baggage Automation', description: 'Automated sorting and tracking reduce mishandled bags.', levels: [lv(1.5, 25, { satisfaction: 1.5, groundCost: 0.03, turnaround: 0.02 }), lv(5, 70, { satisfaction: 1.5, groundCost: 0.03, turnaround: 0.02 }), lv(12, 150, { satisfaction: 1.5, groundCost: 0.03, turnaround: 0.02 })] },
+  { id: 'ground_ops', name: 'Improved Ground Operations', description: 'Modern ground equipment and processes.', levels: [lv(1.2, 25, { turnaround: 0.04, delayReduction: 0.03 }), lv(4, 60, { turnaround: 0.04, delayReduction: 0.03 }), lv(10, 130, { turnaround: 0.04, delayReduction: 0.03 })] },
+  { id: 'crew_mgmt', name: 'Advanced Crew Management', description: 'Rostering software reduces crew needs and fatigue.', levels: [lv(1.5, 30, { crewEfficiency: 0.05 }), lv(5, 80, { crewEfficiency: 0.05 }), lv(13, 170, { crewEfficiency: 0.05 })] },
+  { id: 'fuel_opt', name: 'Fuel Optimization Suite', description: 'Fuel monitoring and pilot feedback.', levels: [lv(2, 35, { fuelEfficiency: 0.02 }), lv(6, 90, { fuelEfficiency: 0.02 }), lv(16, 200, { fuelEfficiency: 0.02 })] },
+  { id: 'ai_forecast', name: 'AI Demand Forecasting Suite', description: 'Better forecasts and price recommendations.', requiresTech: 'ai1', levels: [lv(3, 60, { forecastAccuracy: 0.2, yieldBonus: 0.015 }), lv(9, 140, { forecastAccuracy: 0.2, yieldBonus: 0.015 }), lv(22, 300, { forecastAccuracy: 0.2, yieldBonus: 0.015 })] },
+  { id: 'cargo_sys', name: 'Cargo Management System', description: 'Cargo booking and capacity control.', requiresCapability: 'cargoOps', levels: [lv(2, 40, { cargoRevenue: 0.05, cargoCost: 0.05 }), lv(6, 100, { cargoRevenue: 0.05, cargoCost: 0.05 }), lv(15, 220, { cargoRevenue: 0.05, cargoCost: 0.05 })] },
+  { id: 'training_academy', name: 'Training Academy', description: 'In-house academy accelerates staff development.', levels: [lv(2.5, 50, { trainingSpeed: 0.25 }), lv(8, 120, { trainingSpeed: 0.25 }), lv(20, 260, { trainingSpeed: 0.3 })] },
+  { id: 'ops_center', name: 'Network Operations Center', description: '24/7 control room for the whole network.', levels: [lv(2.5, 50, { delayReduction: 0.04, reliability: 0.02 }), lv(7, 120, { delayReduction: 0.04, reliability: 0.02 }), lv(18, 250, { delayReduction: 0.04, reliability: 0.02 })] },
+  { id: 'lounge_network', name: 'Lounge Partnership Network', description: 'Contract lounges at outstations for premium travellers.', levels: [lv(1.5, 45, { premiumDemand: 0.03, satisfaction: 1 }), lv(5, 110, { premiumDemand: 0.03, satisfaction: 1 }), lv(12, 230, { premiumDemand: 0.03, satisfaction: 1 })] },
+  { id: 'corporate_sales', name: 'Corporate Sales Team', description: 'Account managers sign corporate travel contracts.', levels: [lv(1, 40, { yieldBonus: 0.01, demandUtility: 0.015 }), lv(4, 90, { yieldBonus: 0.01, demandUtility: 0.015 }), lv(11, 190, { yieldBonus: 0.01, demandUtility: 0.015 })] },
+  { id: 'ancillary_store', name: 'Ancillary Web Store', description: 'Sell seats, bags, meals and upgrades online.', levels: [lv(0.8, 20, { ancillary: 0.08 }), lv(3, 50, { ancillary: 0.08 }), lv(8, 110, { ancillary: 0.08 })] },
+  { id: 'flight_sim', name: 'Flight Simulator Center', description: 'Own full-flight simulators for type ratings and recurrent checks.', levels: [lv(4, 70, { trainingSpeed: 0.15, crewEfficiency: 0.02 }), lv(10, 150, { trainingSpeed: 0.15, crewEfficiency: 0.02 }), lv(24, 300, { trainingSpeed: 0.15, crewEfficiency: 0.02 })] },
+  { id: 'green_program', name: 'Fleet Sustainability Office', description: 'Emissions reporting, SAF purchasing and efficiency targets.', requiresTech: 'sus1', levels: [lv(1.5, 30, { carbonCost: 0.08, fuelEfficiency: 0.005 }), lv(5, 70, { carbonCost: 0.08, fuelEfficiency: 0.005 }), lv(12, 150, { carbonCost: 0.08, fuelEfficiency: 0.005 })] },
+  { id: 'data_warehouse', name: 'Enterprise Data Warehouse', description: 'One source of truth for every operational and commercial metric.', levels: [lv(1.5, 35, { forecastAccuracy: 0.15, adminCost: 0.02 }), lv(5, 80, { forecastAccuracy: 0.15, adminCost: 0.02 }), lv(13, 170, { forecastAccuracy: 0.15, adminCost: 0.02 })] },
+  { id: 'research_lab', name: 'Research Laboratory', description: 'Dedicated R&D facility increases research output.', levels: [lv(3, 60, { researchSpeed: 0.2 }), lv(10, 150, { researchSpeed: 0.25 }), lv(25, 320, { researchSpeed: 0.3 })] },
 ];
 
 export const UPGRADE_BY_ID: Record<string, UpgradeDef> = Object.fromEntries(UPGRADES.map((u) => [u.id, u]));
@@ -243,23 +244,23 @@ export const UPGRADE_BY_ID: Record<string, UpgradeDef> = Object.fromEntries(UPGR
 // ---------------------------------------------------------------- Hub facilities
 export type FacilityId = 'terminal' | 'maintenance' | 'lounge' | 'cargo' | 'groundHandling' | 'checkin' | 'baggage';
 
-export const FACILITIES: Record<FacilityId, { name: string; description: string; maxLevel: number; baseCostM: number; upkeepK: number; days: number }> = {
-  terminal: { name: 'Terminal & Gates', description: 'Each level adds gates (departure capacity) at this base.', maxLevel: 6, baseCostM: 2, upkeepK: 25, days: 30 },
-  maintenance: { name: 'Maintenance Hangar', description: 'Cheaper maintenance and shorter checks for aircraft based here.', maxLevel: 5, baseCostM: 4, upkeepK: 35, days: 45 },
-  lounge: { name: 'Premium Lounge', description: 'Premium passenger satisfaction and demand.', maxLevel: 5, baseCostM: 1.5, upkeepK: 20, days: 25 },
-  cargo: { name: 'Cargo Terminal', description: 'Cargo capacity, lower cargo handling costs, more cargo demand.', maxLevel: 5, baseCostM: 2.5, upkeepK: 25, days: 35 },
-  groundHandling: { name: 'Ground Handling', description: 'Shorter turnarounds and lower handling costs.', maxLevel: 5, baseCostM: 1.2, upkeepK: 15, days: 20 },
-  checkin: { name: 'Check-in Capacity', description: 'Fewer departure delays, better satisfaction.', maxLevel: 5, baseCostM: 0.8, upkeepK: 10, days: 15 },
-  baggage: { name: 'Baggage Handling', description: 'Fewer mishandled bags, faster minimum connection time.', maxLevel: 5, baseCostM: 1, upkeepK: 12, days: 20 },
+export const FACILITIES: Record<FacilityId, { name: string; description: string; maxLevel: number; baseCostM: number; upkeepK: number }> = {
+  terminal: { name: 'Terminal & Gates', description: 'Each level adds gates (departure capacity) at this base.', maxLevel: 6, baseCostM: 2, upkeepK: 25 },
+  maintenance: { name: 'Maintenance Hangar', description: 'Cheaper maintenance and shorter checks for aircraft based here.', maxLevel: 5, baseCostM: 4, upkeepK: 35 },
+  lounge: { name: 'Premium Lounge', description: 'Premium passenger satisfaction and demand.', maxLevel: 5, baseCostM: 1.5, upkeepK: 20 },
+  cargo: { name: 'Cargo Terminal', description: 'Cargo capacity, lower cargo handling costs, more cargo demand.', maxLevel: 5, baseCostM: 2.5, upkeepK: 25 },
+  groundHandling: { name: 'Ground Handling', description: 'Shorter turnarounds and lower handling costs.', maxLevel: 5, baseCostM: 1.2, upkeepK: 15 },
+  checkin: { name: 'Check-in Capacity', description: 'Fewer departure delays, better satisfaction.', maxLevel: 5, baseCostM: 0.8, upkeepK: 10 },
+  baggage: { name: 'Baggage Handling', description: 'Fewer mishandled bags, faster minimum connection time.', maxLevel: 5, baseCostM: 1, upkeepK: 12 },
 };
 
 /** Facility level n at an airport of given size. Cost scales with airport size and level^1.7. */
-export function facilityCost(f: FacilityId, level: number, airportSize: number): { cost: number; upkeepK: number; days: number } {
+export function facilityCost(f: FacilityId, level: number, airportSize: number): { cost: number; upkeepK: number; hours: number } {
   const def = FACILITIES[f];
   const sizeF = 0.5 + airportSize * 0.25;
   return {
     cost: Math.round(def.baseCostM * Math.pow(level, 1.7) * sizeF * 1e6 * 100),
     upkeepK: Math.round(def.upkeepK * level * sizeF),
-    days: def.days + level * 5,
+    hours: levelHours(TIMING.facilityBuildHours, level),
   };
 }

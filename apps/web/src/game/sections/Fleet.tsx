@@ -3,7 +3,8 @@ import { ArrowLeft, ShoppingCart, Trash2, Wrench, LayoutGrid, List } from 'lucid
 import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
 import { AircraftArt } from '../../art/AircraftArt';
 import { money, num, pct, tone, weekTime, minutesToClock } from '../../format';
-import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, Badge, Bar2, SimpleBars, Meter, C } from '../../ui';
+import { Card, PageHeader, Spinner, Empty, Stat, KV, ConfirmButton, Field, Badge, Bar2, SimpleBars, Meter, C, PageHero, HeroStat, Donut, CHART_COLORS } from '../../ui';
+import { Photo, aircraftPhotoKey } from '../../art/Photo';
 import type { SectionProps } from '../Shell';
 
 export function Fleet({ param }: SectionProps) {
@@ -37,29 +38,33 @@ function LocationLine({ a }: { a: Ac }) {
 
 function AircraftCard({ a, livery, onOpen }: { a: Ac; livery: ReturnType<typeof useLivery>; onOpen: () => void }) {
   return (
-    <button className="card text-left overflow-hidden hover:border-line-3 cursor-pointer flex flex-col fade-in" onClick={onOpen}>
-      <div className="relative bg-[#e9eef3] border-b border-line-2 px-2 pt-3 pb-1 h-[118px] flex items-end">
-        <AircraftArt category={a.category} name={a.model} freighter={a.freighter} color={livery.color} code={livery.code} airline={livery.name} registration={a.registration} className="w-full h-[96px]" />
-        <div className="absolute left-2 top-2 flex gap-1">
+    <button className="card text-left overflow-hidden hover:border-line-3 cursor-pointer flex flex-col fade-in group" onClick={onOpen}>
+      <Photo k={aircraftPhotoKey(a.model, a.category)} small className="h-[150px]" imgClassName="transition-transform duration-500 group-hover:scale-[1.03]">
+        <div className="absolute inset-0 scrim-b" />
+        <div className="absolute left-2 top-2 z-[1] flex gap-1">
           <Badge tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status] ?? a.status}</Badge>
           {a.cCheckDue && <Badge tone="amber">C-check due</Badge>}
         </div>
-        <span className="absolute right-2 top-2 micro">{a.ownership === 'leased' ? `${a.leaseType} lease` : 'Owned'}</span>
-      </div>
-      <div className="p-3 space-y-2 flex-1 flex flex-col">
-        <div className="flex items-baseline justify-between gap-2">
+        <span className="absolute right-2 top-2 z-[1] rounded-[4px] bg-black/45 px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-[0.06em] text-white/85">{a.ownership === 'leased' ? `${a.leaseType} lease` : 'Owned'}</span>
+        <div className="absolute inset-x-3 bottom-2 z-[1] flex items-end justify-between gap-2 text-white">
           <div className="min-w-0">
-            <div className="font-mono text-base font-semibold leading-tight">{a.registration}</div>
-            <div className="text-sm text-ink-2 truncate">
+            <div className="font-mono text-lg font-semibold leading-tight">{a.registration}</div>
+            <div className="truncate text-sm text-white/80">
               {a.manufacturer} {a.model}
-              {a.name ? <span className="text-ink-4"> · “{a.name}”</span> : null}
+              {a.name ? <span className="text-white/60"> · “{a.name}”</span> : null}
             </div>
           </div>
-          <div className="text-right shrink-0">
-            <div className={`text-sm font-semibold tabular-nums ${tone(a.profit30)}`}>{money(a.profit30, { sign: true })}</div>
-            <div className="micro">30-day profit</div>
+          <div className="shrink-0 text-right">
+            <div className={`text-base font-semibold tabular-nums ${a.profit30 >= 0 ? 'text-[#5fd394]' : 'text-[#ff8a7e]'}`}>{money(a.profit30, { sign: true })}</div>
+            <div className="text-[10px] uppercase tracking-[0.07em] text-white/60">30-day profit</div>
           </div>
         </div>
+      </Photo>
+      <div className="flex items-center gap-2 border-b border-line-2 bg-head px-2 h-[46px]">
+        <AircraftArt category={a.category} name={a.model} freighter={a.freighter} color={livery.color} code={livery.code} airline={livery.name} registration={a.registration} className="h-[40px] w-auto flex-1" />
+        <span className="micro shrink-0">Your livery</span>
+      </div>
+      <div className="p-3 space-y-2 flex-1 flex flex-col">
         <div className="text-xs">
           <LocationLine a={a} />
         </div>
@@ -141,14 +146,17 @@ function FleetList() {
   };
   return (
     <div className="space-y-2">
-      <PageHeader
+      <PageHero
+        photo="hangar"
+        position="center 40%"
+        kicker="Fleet management"
         title="Fleet"
         subtitle="Every aircraft with its livery, position, condition and earnings. Open one to manage its schedule, cabin, maintenance and ownership."
         actions={
           <>
-            <div className="flex items-center gap-0.5 p-[3px] rounded-[7px] bg-panel border border-line">
+            <div className="flex items-center gap-0.5 p-[3px] rounded-[7px] bg-navy-3/70 border border-white/15">
               {(['cards', 'table'] as const).map((v) => (
-                <button key={v} onClick={() => pickView(v)} className={`h-[24px] px-2.5 rounded-[5px] text-xs font-medium cursor-pointer inline-flex items-center gap-1 ${view === v ? 'bg-sel text-accent' : 'text-ink-3 hover:text-ink'}`}>
+                <button key={v} onClick={() => pickView(v)} className={`h-[24px] px-2.5 rounded-[5px] text-xs font-medium cursor-pointer inline-flex items-center gap-1 ${view === v ? 'bg-white/15 text-white' : 'text-navy-text hover:text-white'}`}>
                   {v === 'cards' ? <LayoutGrid size={12} /> : <List size={12} />} {v === 'cards' ? 'Cards' : 'Table'}
                 </button>
               ))}
@@ -158,15 +166,14 @@ function FleetList() {
             </button>
           </>
         }
-      />
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
-        <Stat label="Aircraft" value={data.length} sub={`${data.filter((a) => a.ownership === 'owned').length} owned · ${data.filter((a) => a.ownership === 'leased').length} leased`} />
-        <Stat label="Airborne now" value={<span className="text-flight">{airborne}</span>} sub={`${data.filter((a) => a.status === 'maintenance').length} in maintenance`} />
-        <Stat label="Fleet market value" value={money(value)} />
-        <Stat label="Average age" value={`${avgAge.toFixed(1)} yrs`} />
-        <Stat label="Average utilization" value={pct(avgUtil)} sub="of the week airborne or turning" />
-        <Stat label="Idle aircraft" value={idle} tone={idle ? 'text-warn' : undefined} sub="no schedule" />
-      </div>
+      >
+        <HeroStat label="Aircraft" value={data.length} sub={`${data.filter((a) => a.ownership === 'owned').length} owned · ${data.filter((a) => a.ownership === 'leased').length} leased`} />
+        <HeroStat label="Airborne now" value={<span className="text-[#3fd3e3]">{airborne}</span>} sub={`${data.filter((a) => a.status === 'maintenance').length} in maintenance`} />
+        <HeroStat label="Fleet market value" value={money(value)} />
+        <HeroStat label="Average age" value={`${avgAge.toFixed(1)} yrs`} />
+        <HeroStat label="Average utilization" value={pct(avgUtil)} sub="airborne or turning" />
+        <HeroStat label="Idle aircraft" value={idle} tone={idle ? 'text-[#f2b54b]' : undefined} sub="no schedule" />
+      </PageHero>
       <div className="card px-3 py-2 flex flex-wrap items-center gap-2">
         <input className="input w-56" placeholder="Search registration, type, route..." value={filter} onChange={(e) => setFilter(e.target.value)} />
         <select className="input w-auto" value={maker} onChange={(e) => setMaker(e.target.value)} aria-label="Manufacturer">
@@ -216,10 +223,13 @@ function FleetList() {
           <Empty>No aircraft match these filters.</Empty>
         </Card>
       ) : view === 'cards' ? (
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {rows.map((a) => (
-            <AircraftCard key={a.id} a={a} livery={livery} onOpen={() => goto('fleet', a.id)} />
-          ))}
+        <div className="grid gap-2.5 xl:grid-cols-[minmax(0,1fr)_320px] items-start">
+          <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
+            {rows.map((a) => (
+              <AircraftCard key={a.id} a={a} livery={livery} onOpen={() => goto('fleet', a.id)} />
+            ))}
+          </div>
+          <FleetSide data={data} />
         </div>
       ) : (
         <Card bodyClass="overflow-x-auto" title={`${rows.length} aircraft`}>
@@ -275,11 +285,67 @@ function FleetList() {
   );
 }
 
+/** Side column for the fleet gallery: type mix, maintenance watch and the market. */
+function FleetSide({ data }: { data: Ac[] }) {
+  const { goto } = useGame();
+  const mix = new Map<string, number>();
+  for (const a of data) mix.set(a.model, (mix.get(a.model) ?? 0) + 1);
+  const mixData = [...mix.entries()].sort((x, y) => y[1] - x[1]).map(([label, value], i) => ({ label, value, color: CHART_COLORS[i % CHART_COLORS.length] }));
+  const watch = [...data].filter((a) => a.status !== 'delivering').sort((x, y) => x.condition - y.condition).slice(0, 4);
+  const deliveries = data.filter((a) => a.status === 'delivering');
+  return (
+    <div className="space-y-2.5">
+      <Card title="Fleet mix">
+        <Donut data={mixData} height={120} centerValue={String(data.length)} centerLabel="aircraft" format={(v) => `${v} aircraft`} />
+      </Card>
+      <Card title="Maintenance watch" actions={<Wrench size={13} className="text-ink-4" />}>
+        {watch.length === 0 ? (
+          <div className="text-sm text-ink-3">No aircraft in service yet.</div>
+        ) : (
+          <div className="space-y-2">
+            {watch.map((a) => (
+              <button key={a.id} onClick={() => goto('fleet', a.id)} className="block w-full text-left cursor-pointer">
+                <div className="flex justify-between text-xs">
+                  <span className="font-mono font-semibold text-ink">{a.registration}</span>
+                  <span className={a.cCheckDue ? 'text-warn' : 'text-ink-4'}>{a.cCheckDue ? 'C-check due' : `${num(a.hoursSinceC)} h since C-check`}</span>
+                </div>
+                <Bar2 value={a.condition} max={100} tone={a.condition > 75 ? 'bg-good' : a.condition > 55 ? 'bg-warn' : 'bg-bad'} />
+              </button>
+            ))}
+          </div>
+        )}
+        {deliveries.length > 0 && (
+          <div className="mt-2.5 border-t border-line-2 pt-2">
+            <div className="micro mb-1">On order</div>
+            {deliveries.map((a) => (
+              <div key={a.id} className="flex justify-between text-xs">
+                <span>{a.model}</span>
+                <span className="text-accent">{a.statusUntil ?? 'pending'}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Photo k="factory" className="h-[170px] rounded-[8px] border border-navy-line">
+        <div className="absolute inset-0 scrim-b" />
+        <div className="absolute inset-x-3 bottom-3 z-[1] text-white">
+          <div className="micro !text-white/70">Aircraft market</div>
+          <div className="text-sm font-semibold leading-snug">New and used aircraft, leases and factory slots</div>
+          <button className="btn-primary btn-sm mt-1.5" onClick={() => goto('market')}>
+            Browse the market
+          </button>
+        </div>
+      </Photo>
+    </div>
+  );
+}
+
 function AircraftHero({ a, onBack }: { a: ViewData['aircraft']; onBack: () => void }) {
   const livery = useLivery();
   return (
-    <section className="hero">
-      <div className="grid lg:grid-cols-[1fr_1.15fr] items-stretch">
+    <Photo k={aircraftPhotoKey(a.model, a.category)} className="rounded-[10px] border border-navy-line text-white" position="center 55%">
+      <div className="absolute inset-0 scrim-l" />
+      <div className="relative z-[1] grid lg:grid-cols-[1fr_1.15fr] items-stretch">
         <div className="p-4 lg:p-5 flex flex-col">
           <button className="self-start inline-flex items-center gap-1 text-xs text-navy-dim hover:text-white cursor-pointer mb-2" onClick={onBack}>
             <ArrowLeft size={13} /> Fleet
@@ -319,16 +385,17 @@ function AircraftHero({ a, onBack }: { a: ViewData['aircraft']; onBack: () => vo
             ))}
           </div>
         </div>
-        <div className="relative min-h-[200px] bg-navy-2 border-t lg:border-t-0 lg:border-l border-navy-line flex items-end px-4 pb-3">
-          <svg className="absolute inset-0 w-full h-full" preserveAspectRatio="none" viewBox="0 0 500 220" aria-hidden>
-            <rect x={0} y={150} width={500} height={70} fill="#10294a" />
-            <line x1={0} y1={150} x2={500} y2={150} stroke="#2a4a74" />
-            <line x1={30} y1={190} x2={470} y2={190} stroke="#e8c45a" strokeOpacity={0.3} strokeWidth={2} strokeDasharray="18 12" />
-          </svg>
-          <AircraftArt category={a.category} name={a.model} freighter={a.freighter} color={livery.color} code={livery.code} airline={livery.name} registration={a.registration} toScale={false} className="relative w-full h-auto max-h-[210px]" />
+        <div className="relative min-h-[230px] flex items-end p-4">
+          <div className="w-full rounded-[8px] border border-white/12 bg-navy-3/75 p-3">
+            <AircraftArt category={a.category} name={a.model} freighter={a.freighter} color={livery.color} code={livery.code} airline={livery.name} registration={a.registration} toScale={false} className="w-full h-auto max-h-[150px]" />
+            <div className="mt-1 flex justify-between text-[11px] text-navy-dim">
+              <span>{a.registration} in your livery</span>
+              <span>Photo: {a.manufacturer} {a.model} type</span>
+            </div>
+          </div>
         </div>
       </div>
-    </section>
+    </Photo>
   );
 }
 

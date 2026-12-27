@@ -16,15 +16,15 @@ import { weeklyBlockHours } from './schedule';
 
 export const CATEGORIES: WorkforceCategory[] = ['pilots', 'firstOfficers', 'cabinCrew', 'engineers', 'groundStaff', 'operations', 'finance', 'marketing'];
 
-export const CATEGORY_INFO: Record<WorkforceCategory, { label: string; salary: number; hireDays: number; hireFee: number }> = {
-  pilots: { label: 'Captains', salary: 180000, hireDays: 30, hireFee: 15000 },
-  firstOfficers: { label: 'First Officers', salary: 100000, hireDays: 21, hireFee: 10000 },
-  cabinCrew: { label: 'Cabin Crew', salary: 45000, hireDays: 14, hireFee: 3000 },
-  engineers: { label: 'Engineers', salary: 75000, hireDays: 21, hireFee: 6000 },
-  groundStaff: { label: 'Ground Staff', salary: 38000, hireDays: 7, hireFee: 1500 },
-  operations: { label: 'Operations Managers', salary: 70000, hireDays: 10, hireFee: 4000 },
-  finance: { label: 'Finance Staff', salary: 75000, hireDays: 10, hireFee: 4000 },
-  marketing: { label: 'Marketing Staff', salary: 65000, hireDays: 10, hireFee: 4000 },
+export const CATEGORY_INFO: Record<WorkforceCategory, { label: string; salary: number; hireFee: number }> = {
+  pilots: { label: 'Captains', salary: 180000, hireFee: 15000 },
+  firstOfficers: { label: 'First Officers', salary: 100000, hireFee: 10000 },
+  cabinCrew: { label: 'Cabin Crew', salary: 45000, hireFee: 3000 },
+  engineers: { label: 'Engineers', salary: 75000, hireFee: 6000 },
+  groundStaff: { label: 'Ground Staff', salary: 38000, hireFee: 1500 },
+  operations: { label: 'Operations Managers', salary: 70000, hireFee: 4000 },
+  finance: { label: 'Finance Staff', salary: 75000, hireFee: 4000 },
+  marketing: { label: 'Marketing Staff', salary: 65000, hireFee: 4000 },
 };
 
 export const TRAINING_COST_PER_HEAD_DAY = [0, 8, 18, 35];

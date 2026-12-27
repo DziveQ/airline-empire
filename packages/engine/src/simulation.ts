@@ -1,20 +1,25 @@
 /**
- * SimulationEngine: the fixed-step game loop. 1 tick = 1 game hour.
- * Independent of any rendering; the server calls advance() on a timer.
+ * SimulationEngine. The world runs in real time: an event queue holds timed
+ * events (UTC milliseconds) and advanceTo(now) processes every due event in
+ * (at, seq) order. The hourly step is itself a queued event that reschedules
+ * itself, so a world that was closed for eight hours and is then caught up in
+ * one call ends in exactly the same state as one advanced second by second.
+ * Nothing here reads the wall clock; the caller passes the time in.
  */
-import type { Company, WorldState } from './types';
+import type { Company, QueuedEvent, WorldState } from './types';
+import { schedule, peekEvent, popEvent } from './core/queue';
 import { MODELS } from './data/aircraft';
 import { cents } from './core/money';
-import { dayOf, hourOf, isMonthStartDay } from './core/time';
+import { dayOf, hourOf, isMonthStartDay, tickToMs } from './core/time';
 import { clamp, ema } from './core/util';
 import { book, pushNews } from './systems/ledger';
 import { getModifiers, hasCapability } from './systems/modifiers';
 import { generateBookings, referenceFares } from './systems/demand';
-import { executeFlights } from './systems/flights';
+import { runFlightEvent, scheduleNewFlights } from './systems/flights';
 import { attemptTakeover } from './systems/corporate';
 import { closeDay, closeMonth, monthlyFinance, dailyFixedCosts, checkSolvency, declareBankruptcy, computeCreditRating } from './systems/finance';
 import { workforceDaily, refreshStaffMarket, executivesMonthly } from './systems/workforce';
-import { progressionDaily } from './systems/progression';
+import { progressionDaily, progressionHourly } from './systems/progression';
 import { economyDaily, eventsDaily, refreshCargoContracts, settleCargoContracts } from './systems/economy';
 import { aiDaily } from './systems/ai';
 import { refreshSlots } from './systems/schedule';
@@ -25,19 +30,56 @@ import { commercialDaily, alliancesMonthly } from './systems/commercial';
 import { missionsDaily } from './systems/missions';
 import { ALLIANCE_RULES } from './data/commercial';
 
-/** Advance the world by n hourly ticks. */
-export function advance(state: WorldState, ticks: number): void {
-  for (let i = 0; i < ticks; i++) step(state);
+// ------------------------------------------------------------------ Event queue
+
+export { schedule };
+
+/** Make sure the self-rescheduling hourly event exists. */
+export function ensureClock(state: WorldState): void {
+  if (!state.queue.some((e) => e.kind === 'hour')) schedule(state, { at: tickToMs(state.tick + 1, state.epochDay), kind: 'hour' });
 }
 
+/** Process every event due at or before `nowMs` (UTC milliseconds), in order. */
+export function advanceTo(state: WorldState, nowMs: number): void {
+  ensureClock(state);
+  for (let ev = peekEvent(state); ev && ev.at <= nowMs; ev = peekEvent(state)) {
+    popEvent(state);
+    if (ev.at > state.now) state.now = ev.at;
+    runEvent(state, ev);
+  }
+  if (nowMs > state.now) state.now = nowMs;
+}
+
+function runEvent(state: WorldState, ev: QueuedEvent): void {
+  switch (ev.kind) {
+    case 'hour':
+      step(state);
+      schedule(state, { at: tickToMs(state.tick + 1, state.epochDay), kind: 'hour' });
+      break;
+    case 'flight':
+      runFlightEvent(state, ev);
+      break;
+  }
+}
+
+/** Advance the world by n hours (tests and tools). */
+export function advance(state: WorldState, ticks: number): void {
+  advanceTo(state, Math.max(state.now, tickToMs(state.tick + ticks, state.epochDay)));
+}
+
+/** One hour of simulation. Only the hourly queue event calls this. */
 export function step(state: WorldState): void {
   state.tick += 1;
   if (hourOf(state.tick) === 0) {
     endDay(state, dayOf(state.tick) - 1);
     startDay(state);
   }
+  for (const c of Object.values(state.companies)) {
+    if (c.status !== 'active') continue;
+    progressionHourly(state, c);
+    constructionHourly(state, c);
+  }
   aircraftStatus(state);
-  executeFlights(state);
 }
 
 function aircraftStatus(state: WorldState): void {
@@ -121,7 +163,7 @@ function recordMarketShares(state: WorldState, day: number): void {
 
 export function startDay(state: WorldState): void {
   const day = dayOf(state.tick);
-  if (day > 0 && isMonthStartDay(day)) startMonth(state, day);
+  if (day > 0 && isMonthStartDay(day, state.epochDay)) startMonth(state, day);
   economyDaily(state);
   eventsDaily(state);
   for (const c of Object.values(state.companies)) {
@@ -129,7 +171,6 @@ export function startDay(state: WorldState): void {
     workforceDaily(state, c);
     dailyFixedCosts(state, c);
     progressionDaily(state, c);
-    constructionDaily(state, c, day);
     maintenanceDaily(state, c);
     commercialDaily(state, c);
     missionsDaily(state, c);
@@ -142,7 +183,11 @@ export function startDay(state: WorldState): void {
   }
   if (day % 7 === 0) settleCargoContracts(state);
   refreshSlots(state);
-  state.flightsToday = generateBookings(state);
+  // Flights still under way from yesterday stay in the list until they finish.
+  const carry = state.flightsToday.filter((f) => f.phase !== 'completed' && f.phase !== 'cancelled');
+  const fresh = generateBookings(state);
+  state.flightsToday = [...carry, ...fresh];
+  scheduleNewFlights(state, fresh);
 }
 
 function startMonth(state: WorldState, day: number): void {
@@ -177,14 +222,14 @@ function leaseExpiries(state: WorldState, c: Company, day: number): void {
   }
 }
 
-function constructionDaily(state: WorldState, c: Company, day: number): void {
+function constructionHourly(state: WorldState, c: Company): void {
   for (const b of Object.values(c.bases)) {
-    const done = b.construction.filter((x) => x.doneDay <= day);
+    const done = b.construction.filter((x) => x.doneTick <= state.tick);
     for (const d of done) {
       b.facilities[d.facility] = Math.max(b.facilities[d.facility], d.level);
       if (!c.isAI) pushNews(state, { category: 'company', headline: `Construction complete at ${b.airport}`, body: `${d.facility} level ${d.level} is now operational.`, companyId: c.id, private: true });
     }
-    if (done.length) b.construction = b.construction.filter((x) => x.doneDay > day);
+    if (done.length) b.construction = b.construction.filter((x) => x.doneTick > state.tick);
   }
 }
 

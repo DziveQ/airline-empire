@@ -83,7 +83,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: Me) => void }) {
     }
   };
   return (
-    <div className="min-h-full flex flex-col">
+    <div className="h-full overflow-y-auto flex flex-col">
       <AppBar />
       <div className="flex-1 grid place-items-center p-4">
         <form onSubmit={submit} className="card w-full max-w-[380px] overflow-hidden">

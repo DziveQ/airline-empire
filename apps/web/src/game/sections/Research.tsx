@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Lock } from 'lucide-react';
 import { useCommand, useView, type ViewData } from '../../api';
-import { money, num, pct } from '../../format';
+import { money, num, pct, hours } from '../../format';
 import { Card, PageHeader, Spinner, Tabs, Bar2, Badge, Stat } from '../../ui';
 
 type P = ViewData['progression'];
@@ -16,7 +16,7 @@ export function Research() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <Stat label="Company level" value={data.level} sub={`${num(data.xp)} / ${num(data.xpNext)} XP`} />
         <Stat label="Skill points" value={data.skillPoints} tone={data.skillPoints > 0 ? 'text-warn' : undefined} />
-        <Stat label="Research points / day" value={num(data.rpPerDay, 1)} sub={`Budget ${money(data.researchBudget)}/day`} />
+        <Stat label="Research points / hour" value={num(data.rpPerHour, 0)} sub={`Budget ${money(data.researchBudget)}/day`} />
         <Stat label="Parallel projects" value={`${data.researchSlots} research · ${data.skillSlots} training`} />
       </div>
       <Tabs
@@ -264,7 +264,7 @@ function SkillsTab({ d }: { d: P }) {
                       <div className="text-[11px] text-good mt-1.5">Mastered</div>
                     ) : s.available ? (
                       <button className="btn-ghost btn-sm w-full mt-1.5" disabled={cmd.pending} onClick={() => cmd.run({ type: 'skill.learn', skillId: s.id })}>
-                        {s.nextPoints} SP · {money(s.nextCost)} · {s.nextDays}d
+                        {s.nextPoints} SP · {money(s.nextCost)} · {hours(s.nextHours)}
                       </button>
                     ) : (
                       <div className="text-[11px] text-ink-4 mt-1.5">Requires {s.requires.map((r) => `${d.skills.find((x) => x.id === r.id)?.name} ${r.level}`).join(', ')}</div>

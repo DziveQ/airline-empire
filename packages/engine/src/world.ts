@@ -1,7 +1,8 @@
 /**
  * World creation: initial state, AI airlines and human companies.
  */
-import type { AirportState, Difficulty, Positioning, WorldState, Company } from './types';
+import type { AirportState, Difficulty, Positioning, WorldState, Company, FlightInstance } from './types';
+import { scheduleNewFlights } from './systems/flights';
 import { AIRPORT_LIST, AIRPORTS } from './data/airports';
 import { REGIONS, type RegionId } from './data/countries';
 import { cents } from './core/money';
@@ -14,13 +15,16 @@ import { applyStartingPackage, createCompany, staffToRequirements, DIFFICULTY_CA
 import { PERSONALITIES, aiProfileFor, aiExpand } from './systems/ai';
 import { refreshSlots } from './systems/schedule';
 import { computeCreditRating } from './systems/finance';
-import { startDay } from './simulation';
+import { startDay, ensureClock } from './simulation';
 import { newAlliances } from './systems/commercial';
 import { emptyMissionBoard } from './systems/missions';
 import { DEFAULT_PRODUCT } from './data/commercial';
-import { dayOf } from './core/time';
+import { dayOf, HOUR_MS, mondayEpochDay, monthIndexOfDay, msToTick, tickToMs } from './core/time';
 
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 4;
+
+/** Default world start for tests and tools: Monday 5 January 2026 00:00 UTC. */
+export const DEFAULT_START_MS = Date.UTC(2026, 0, 5);
 
 function newAirportState(): AirportState {
   return { open: true, feeMultiplier: 1, tourismBoost: 1, fuelMultiplier: 1, closedUntil: 0, slotsUsed: 0, congestion: 0, strikeUntil: 0 };
@@ -30,7 +34,8 @@ export interface CreateWorldOptions {
   id: string;
   name: string;
   seed: number;
-  startYear?: number;
+  /** Real UTC time the world is created at. The server passes Date.now(). */
+  nowMs?: number;
   difficulty?: Difficulty;
 }
 
@@ -39,14 +44,19 @@ export function createWorld(opts: CreateWorldOptions): WorldState {
   for (const a of AIRPORT_LIST) {
     airports[a.code] = newAirportState();
   }
+  const nowMs = opts.nowMs ?? DEFAULT_START_MS;
+  const epochDay = mondayEpochDay(nowMs);
   const state: WorldState = {
     version: STATE_VERSION,
     id: opts.id,
     name: opts.name,
     seed: opts.seed,
     rng: { s: opts.seed | 0 },
-    tick: 0,
-    startYear: opts.startYear ?? 2026,
+    tick: msToTick(nowMs, epochDay),
+    epochDay,
+    now: nowMs,
+    queue: [],
+    queueSeq: 0,
     difficulty: opts.difficulty ?? 'normal',
     nextId: 0,
     economy: initialEconomy(),
@@ -72,6 +82,7 @@ export function createWorld(opts: CreateWorldOptions): WorldState {
   refreshUsedMarket(state);
   refreshStaffMarket(state);
   refreshCargoContracts(state);
+  ensureClock(state);
   return state;
 }
 
@@ -185,13 +196,17 @@ export function populateAI(state: WorldState, homeAirport: string): void {
 export function finalizeWorld(state: WorldState): void {
   refreshSlots(state);
   startDay(state);
+  // Today's departures that are already in the past never fly.
+  state.flightsToday = state.flightsToday.filter((f) => f.std > state.now);
 }
 
 /**
  * Bring a saved world from an older version up to the current state shape.
  * Safe to call on current worlds (it only fills what is missing).
  */
-export function upgradeState(state: WorldState): WorldState {
+export function upgradeState(state: WorldState, nowMs: number = DEFAULT_START_MS): WorldState {
+  if (state.version < 3) migrateToRealTime(state, nowMs);
+  if (state.version < 4) migrateFlightLifecycle(state);
   for (const a of AIRPORT_LIST) if (!state.airports[a.code]) state.airports[a.code] = newAirportState();
   if (!state.alliances) state.alliances = newAlliances();
   const day = dayOf(state.tick);
@@ -204,6 +219,89 @@ export function upgradeState(state: WorldState): WorldState {
     if (c.allianceCooldownDay === undefined) c.allianceCooldownDay = 0;
     if (c.labor === undefined) c.labor = null;
   }
+  ensureClock(state);
   state.version = STATE_VERSION;
   return state;
+}
+
+/**
+ * v3 -> v4: flights became event-driven with exact times. v3 booked money at
+ * departure, so flights already flown or under way are closed without
+ * booking again; aircraft are placed where their last flight went.
+ */
+function migrateFlightLifecycle(state: WorldState): void {
+  const pending: FlightInstance[] = [];
+  for (const f of state.flightsToday) {
+    if (f.phase) continue;
+    f.std = tickToMs(f.depTick, state.epochDay);
+    f.sta = f.std + f.blockMin * 60_000;
+    f.times = {};
+    if (f.status === 'cancelled') f.phase = 'cancelled';
+    else if (f.status === 'airborne' || f.status === 'landed') {
+      f.phase = 'completed';
+      f.status = 'landed';
+    } else {
+      f.phase = 'scheduled';
+      pending.push(f);
+    }
+  }
+  const sorted = [...state.flightsToday].sort((a, b) => a.std - b.std);
+  for (const ac of Object.values(state.aircraft)) {
+    ac.loc = ac.base;
+    ac.inFlight = null;
+    for (const f of sorted) {
+      if (f.aircraftId !== ac.id || f.phase !== 'completed') continue;
+      ac.loc = f.to;
+      ac.lastOnBlockAt = f.sta;
+    }
+  }
+  state.queue = state.queue.filter((e) => e.kind !== 'flight');
+  scheduleNewFlights(state, pending);
+}
+
+const OLD_MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** Month index of a day in the pre-v3 calendar (365-day years from the world start). */
+function oldMonthIndex(absDay: number): number {
+  const year = Math.floor(absDay / 365);
+  let rest = absDay % 365;
+  let month = 0;
+  while (month < 11 && rest >= OLD_MONTH_DAYS[month]) rest -= OLD_MONTH_DAYS[month++];
+  return year * 12 + month;
+}
+
+/**
+ * v2 -> v3: the world moves from a fictional calendar (tick 0 = Monday
+ * 1 January of startYear, 365-day years) to real UTC time. Tick numbers are
+ * kept; only the epoch is chosen. The epoch is the latest Monday that puts the
+ * world's current hour at or before `nowMs`, so weekdays and schedules stay
+ * the same and the world catches up less than seven days on its next load.
+ */
+function migrateToRealTime(state: WorldState, nowMs: number): void {
+  const legacy = state as WorldState & { startYear?: number };
+  const epochDay = mondayEpochDay(nowMs - state.tick * HOUR_MS);
+  state.epochDay = epochDay;
+  state.now = tickToMs(state.tick, epochDay);
+  state.queue = [];
+  state.queueSeq = 0;
+  delete legacy.startYear;
+  const day = dayOf(state.tick);
+  const shift = monthIndexOfDay(day, epochDay) - oldMonthIndex(day);
+  for (const c of Object.values(state.companies)) {
+    for (const m of c.months ?? []) m.month += shift;
+    for (const b of Object.values(c.bases)) {
+      for (const x of b.construction as ({ doneTick: number } & { doneDay?: number })[]) {
+        if (x.doneDay !== undefined) x.doneTick = x.doneDay * 24;
+        delete x.doneDay;
+      }
+    }
+    for (const sk of Object.values(c.skills) as ({ trainingUntilTick?: number } & { trainingUntilDay?: number })[]) {
+      if (sk.trainingUntilDay !== undefined) sk.trainingUntilTick = sk.trainingUntilDay * 24;
+      delete sk.trainingUntilDay;
+    }
+    for (const u of Object.values(c.upgrades) as ({ doneTick?: number } & { doneDay?: number })[]) {
+      if (u.doneDay !== undefined) u.doneTick = u.doneDay * 24;
+      delete u.doneDay;
+    }
+  }
 }

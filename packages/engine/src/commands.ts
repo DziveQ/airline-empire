@@ -5,6 +5,12 @@
  * Contract: handlers validate everything first and only then mutate state.
  * Any GameError aborts the command and nothing changes.
  */
+import { TIMING } from './data/timing';
+import { flightById } from './systems/flights';
+import { planFlight, flAllowed } from './systems/dispatch';
+import { initialTrack } from './systems/weather';
+import { PERFORMANCE, DISPATCH } from './data/performance';
+import { fmtHours } from './core/util';
 import type { Company, Positioning, WorldState, WorkforceCategory, Aircraft, Route } from './types';
 import { MODELS, presetConfig, configUnits, CONFIG_PRESETS, type CabinConfig, type ConfigPreset, type AircraftModel } from './data/aircraft';
 import { AIRPORTS } from './data/airports';
@@ -14,7 +20,7 @@ import { dayOf } from './core/time';
 import { GameError, assert } from './core/util';
 import { book, bookNonCash, moveCash, newId, pushNews } from './systems/ledger';
 import { getCapabilities, hasCapability } from './systems/modifiers';
-import { aircraftAge, cCheckCost, cCheckDays, deliveryDays, leaseQuote, marketValue, marketValueFor, newPrice } from './systems/fleet';
+import { aircraftAge, cCheckCost, cCheckHours, deliveryHours, lessorDeliveryHours, leaseQuote, marketValue, marketValueFor, newPrice } from './systems/fleet';
 import { autoPlaceRotations, checkRouteFeasible, refreshSlots, validateRotation } from './systems/schedule';
 import { distanceBetween } from './systems/demand';
 import { repayLoan, takeLoan, assertLoanPossible } from './systems/finance';
@@ -72,7 +78,9 @@ export type Command =
   | { type: 'mission.accept'; missionId: string }
   | { type: 'mission.abandon'; missionId: string }
   | { type: 'alliance.join'; allianceId: string }
-  | { type: 'alliance.leave' };
+  | { type: 'alliance.leave' }
+  | { type: 'flight.dispatch'; flightId: string; costIndex?: number; cruiseFL?: number | null; extraFuelKg?: number }
+  | { type: 'dispatch.policy'; costIndex?: number; extraFuelMin?: number };
 
 export type CommandResult = { ok: true; message: string; data?: Record<string, unknown> } | { ok: false; error: string };
 
@@ -160,15 +168,15 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
       needCash(c, price - loanAmount, 'the down payment');
       assertLoanPossible(state, c, loanAmount, 120, 'aircraft');
     } else needCash(c, price, model.name);
-    const days = deliveryDays(state, model);
-    const ac = addAircraft(state, c, model.id, { base: cmd.base, config, ageYears: 0, condition: 100, ownership: 'owned', purchasePrice: price, deliveryDays: days });
+    const hours = deliveryHours(state, model);
+    const ac = addAircraft(state, c, model.id, { base: cmd.base, config, ageYears: 0, condition: 100, ownership: 'owned', purchasePrice: price, deliveryHours: hours });
     if (financing === 'loan') {
       // Aircraft loans are secured, so the limit is relaxed by the collateral.
       const loan = takeLoan(state, c, loanAmount, 120, 'aircraft', ac.id);
       ac.loanId = loan.id;
     }
     moveCash(c, -price);
-    return { ok: true, message: `Ordered ${model.name} (${ac.registration}). Delivery in ${days} days.`, data: { aircraftId: ac.id } };
+    return { ok: true, message: `Ordered ${model.name} (${ac.registration}). Delivery in ${fmtHours(hours)}.`, data: { aircraftId: ac.id } };
   },
 
   'fleet.buyUsed': (state, c, cmd) => {
@@ -187,9 +195,9 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
       needCash(c, q.deposit, 'the lease deposit');
       const day = dayOf(state.tick);
       moveCash(c, -q.deposit);
-      const ac = addAircraft(state, c, model.id, { base: cmd.base, config, ageYears: l.ageYears, condition: l.condition, ownership: 'leased', purchasePrice: q.value, deliveryDays: 7, flightHours: l.flightHours, lease: { type: 'operating', monthlyPayment: q.monthlyPayment, deposit: q.deposit, startDay: day, endDay: day + Math.round(term * 30.4), termMonths: term, residual: 0 } });
+      const ac = addAircraft(state, c, model.id, { base: cmd.base, config, ageYears: l.ageYears, condition: l.condition, ownership: 'leased', purchasePrice: q.value, deliveryHours: TIMING.usedDeliveryHours, flightHours: l.flightHours, lease: { type: 'operating', monthlyPayment: q.monthlyPayment, deposit: q.deposit, startDay: day, endDay: day + Math.round(term * 30.4), termMonths: term, residual: 0 } });
       state.usedMarket.splice(idx, 1);
-      return { ok: true, message: `Leased ${model.name} ${ac.registration} for ${term} months. Delivery in 7 days.`, data: { aircraftId: ac.id } };
+      return { ok: true, message: `Leased ${model.name} ${ac.registration} for ${term} months. Delivery in ${fmtHours(TIMING.usedDeliveryHours)}.`, data: { aircraftId: ac.id } };
     }
     let loanAmount = 0;
     if (financing === 'loan') {
@@ -199,11 +207,11 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
       needCash(c, l.price - loanAmount, 'the down payment');
       assertLoanPossible(state, c, loanAmount, 60, 'aircraft');
     } else needCash(c, l.price, model.name);
-    const ac = addAircraft(state, c, model.id, { base: cmd.base, config, ageYears: l.ageYears, condition: l.condition, ownership: 'owned', purchasePrice: l.price, deliveryDays: 7, flightHours: l.flightHours });
+    const ac = addAircraft(state, c, model.id, { base: cmd.base, config, ageYears: l.ageYears, condition: l.condition, ownership: 'owned', purchasePrice: l.price, deliveryHours: TIMING.usedDeliveryHours, flightHours: l.flightHours });
     if (financing === 'loan') ac.loanId = takeLoan(state, c, loanAmount, 60, 'aircraft', ac.id).id;
     moveCash(c, -l.price);
     state.usedMarket.splice(idx, 1);
-    return { ok: true, message: `Bought used ${model.name} ${ac.registration}. Delivery in 7 days.`, data: { aircraftId: ac.id } };
+    return { ok: true, message: `Bought used ${model.name} ${ac.registration}. Delivery in ${fmtHours(TIMING.usedDeliveryHours)}.`, data: { aircraftId: ac.id } };
   },
 
   'fleet.lease': (state, c, cmd) => {
@@ -218,7 +226,8 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     const q = leaseQuote(state, c, model, 0, 100, cmd.leaseType, cmd.termMonths);
     needCash(c, q.deposit, 'the lease deposit');
     // Lessors have aircraft in the pipeline: faster than factory orders.
-    const days = Math.round(21 + deliveryDays(state, model) / 4);
+    const hours = lessorDeliveryHours(state, model);
+    const days = Math.ceil(hours / 24);
     const day = dayOf(state.tick);
     moveCash(c, -q.deposit);
     const ac = addAircraft(state, c, model.id, {
@@ -228,10 +237,10 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
       condition: 100,
       ownership: 'leased',
       purchasePrice: q.value,
-      deliveryDays: days,
+      deliveryHours: hours,
       lease: { type: cmd.leaseType, monthlyPayment: q.monthlyPayment, deposit: q.deposit, startDay: day + days, endDay: day + days + Math.round(cmd.termMonths * 30.4), termMonths: cmd.termMonths, residual: 0 },
     });
-    return { ok: true, message: `Leased ${model.name} ${ac.registration} (${cmd.leaseType}, ${cmd.termMonths} months). Delivery in ${days} days.`, data: { aircraftId: ac.id } };
+    return { ok: true, message: `Leased ${model.name} ${ac.registration} (${cmd.leaseType}, ${cmd.termMonths} months). Delivery in ${fmtHours(hours)}.`, data: { aircraftId: ac.id } };
   },
 
   'fleet.sell': (state, c, cmd) => {
@@ -301,8 +310,8 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     book(c, 'maintenance', -cost);
     ac.config = config;
     ac.status = 'refit';
-    ac.statusUntilTick = state.tick + 5 * 24;
-    return { ok: true, message: `${ac.registration} enters a 5-day cabin refit (${(cost / 100).toLocaleString()} USD).` };
+    ac.statusUntilTick = state.tick + TIMING.refitHours;
+    return { ok: true, message: `${ac.registration} enters a ${fmtHours(TIMING.refitHours)} cabin refit (${(cost / 100).toLocaleString()} USD).` };
   },
 
   'fleet.transfer': (state, c, cmd) => {
@@ -317,9 +326,10 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     needCash(c, cost, 'the ferry flight');
     book(c, 'fuel', -cost);
     ac.base = cmd.base;
+    ac.loc = cmd.base;
     if (ac.status === 'active') {
       ac.status = 'maintenance';
-      ac.statusUntilTick = state.tick + 24;
+      ac.statusUntilTick = state.tick + TIMING.transferHours;
     }
     return { ok: true, message: `${ac.registration} transferred to ${cmd.base}.` };
   },
@@ -330,7 +340,7 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     const cost = cCheckCost(state, ac);
     needCash(c, cost, 'the C-check');
     startCCheck(state, c, ac);
-    return { ok: true, message: `${ac.registration} entered a C-check (${cCheckDays(state, c, ac)} days).` };
+    return { ok: true, message: `${ac.registration} entered a C-check (${fmtHours(cCheckHours(state, c, ac))}).` };
   },
 
   'fleet.rename': (state, c, cmd) => {
@@ -501,8 +511,8 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     const cost = cents(fc.cost * state.economy.inflationIndex);
     needCash(c, cost, def.name);
     book(c, 'infrastructure', -cost);
-    b.construction.push({ facility: cmd.facility, level: cur + 1, doneDay: dayOf(state.tick) + fc.days });
-    return { ok: true, message: `${def.name} level ${cur + 1} under construction at ${cmd.airport} (${fc.days} days).` };
+    b.construction.push({ facility: cmd.facility, level: cur + 1, doneTick: state.tick + fc.hours });
+    return { ok: true, message: `${def.name} level ${cur + 1} under construction at ${cmd.airport} (${fmtHours(fc.hours)}).` };
   },
 
   'staff.hire': (state, c, cmd) => {
@@ -512,9 +522,9 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     const fee = cents(info.hireFee * cmd.count * state.economy.inflationIndex * 100);
     needCash(c, fee, 'recruitment');
     book(c, 'training', -fee);
-    const days = info.hireDays;
+    const days = TIMING.hireDays[cmd.category];
     c.workforce[cmd.category].pipeline.push({ count: cmd.count, arrivalDay: dayOf(state.tick) + days });
-    return { ok: true, message: `Recruiting ${cmd.count} ${info.label.toLowerCase()}. They start in ${days} days.` };
+    return { ok: true, message: `Recruiting ${cmd.count} ${info.label.toLowerCase()}. They start in ${days} day${days === 1 ? '' : 's'}.` };
   },
 
   'staff.fire': (state, c, cmd) => {
@@ -559,9 +569,9 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     const cost = cents(25000 * cmd.count * state.economy.inflationIndex * 100);
     needCash(c, cost, 'command upgrade training');
     book(c, 'training', -cost);
-    fo.promotions = [...(fo.promotions ?? []), { count: cmd.count, doneDay: dayOf(state.tick) + 30 }];
+    fo.promotions = [...(fo.promotions ?? []), { count: cmd.count, doneDay: dayOf(state.tick) + TIMING.promotionDays }];
     fo.morale = Math.min(100, fo.morale + 3);
-    return { ok: true, message: `${cmd.count} first officers begin command upgrade training (30 days).` };
+    return { ok: true, message: `${cmd.count} first officers begin command upgrade training (${TIMING.promotionDays} days).` };
   },
 
   'staff.autoHire': (state, c) => {
@@ -583,7 +593,7 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     const cost = cents(fee * state.economy.inflationIndex * 100);
     needCash(c, cost, 'recruitment');
     book(c, 'training', -cost);
-    for (const [k, n] of plan) c.workforce[k].pipeline.push({ count: n, arrivalDay: dayOf(state.tick) + CATEGORY_INFO[k].hireDays });
+    for (const [k, n] of plan) c.workforce[k].pipeline.push({ count: n, arrivalDay: dayOf(state.tick) + TIMING.hireDays[k] });
     return { ok: true, message: `Recruiting ${total} staff to cover requirements.` };
   },
 
@@ -730,14 +740,63 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     leaveAlliance(state, c);
     return { ok: true, message: 'You left the alliance.' };
   },
+
+  'flight.dispatch': (state, c, cmd) => {
+    const f = flightById(state, cmd.flightId);
+    assert(f && f.companyId === c.id, 'Flight not found.');
+    assert(f.phase === 'scheduled' || f.phase === 'planned', 'The flight is already released; dispatch changes are closed.');
+    const ac = state.aircraft[f.aircraftId];
+    assert(ac, 'Aircraft not found.');
+    const p = PERFORMANCE[ac.modelId];
+    const d = { ...(f.dispatch ?? {}) };
+    if (cmd.costIndex !== undefined) {
+      assert(isInt(cmd.costIndex, 0, 100), 'Cost index must be 0-100.');
+      d.costIndex = cmd.costIndex;
+    }
+    if (cmd.cruiseFL !== undefined) {
+      if (cmd.cruiseFL === null) delete d.cruiseFL;
+      else {
+        const err = flAllowed(cmd.cruiseFL, initialTrack(f.from, f.to), p);
+        assert(!err, err ?? '');
+        d.cruiseFL = cmd.cruiseFL;
+      }
+    }
+    if (cmd.extraFuelKg !== undefined) {
+      assert(typeof cmd.extraFuelKg === 'number' && cmd.extraFuelKg >= 0 && cmd.extraFuelKg <= p.fuelKg, `Extra fuel must be 0-${p.fuelKg.toLocaleString('en-US')} kg.`);
+      d.extraFuelKg = Math.round(cmd.extraFuelKg);
+    }
+    f.dispatch = d;
+    const rel = planFlight(state, c, ac, f, d);
+    if (!c.isAI) f.release = rel;
+    f.ops = { airMin: rel.airMin, taxiOutMin: rel.taxiOutMin, taxiInMin: rel.taxiInMin, burnKg: rel.fuel.burn };
+    return {
+      ok: true,
+      message: rel.legal
+        ? `Flight plan updated: FL${rel.cruiseFL}, cost index ${rel.costIndex}, block fuel ${rel.fuel.block.toLocaleString('en-US')} kg.`
+        : `Flight plan updated, but it cannot be released: ${rel.blocks[0]}`,
+    };
+  },
+
+  'dispatch.policy': (state, c, cmd) => {
+    const d = { ...(c.dispatch ?? { costIndex: DISPATCH.defaultCostIndex, extraFuelMin: 0 }) };
+    if (cmd.costIndex !== undefined) {
+      assert(isInt(cmd.costIndex, 0, 100), 'Cost index must be 0-100.');
+      d.costIndex = cmd.costIndex;
+    }
+    if (cmd.extraFuelMin !== undefined) {
+      assert(isInt(cmd.extraFuelMin, 0, 60), 'Extra fuel must be 0-60 minutes.');
+      d.extraFuelMin = cmd.extraFuelMin;
+    }
+    c.dispatch = d;
+    return { ok: true, message: `Dispatch policy: cost index ${d.costIndex}, extra fuel ${d.extraFuelMin} min. Applies to flights not yet planned.` };
+  },
 };
 
 export function startCCheck(state: WorldState, c: Company, ac: Aircraft): void {
   const cost = cCheckCost(state, ac);
   book(c, 'maintenance', -cost);
-  const days = cCheckDays(state, c, ac);
   ac.status = 'maintenance';
-  ac.statusUntilTick = state.tick + days * 24;
+  ac.statusUntilTick = state.tick + cCheckHours(state, c, ac);
   ac.hoursSinceC = 0;
   ac.hoursSinceA = 0;
   ac.lastCDay = dayOf(state.tick);

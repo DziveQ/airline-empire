@@ -134,7 +134,7 @@ export function addAircraft(
   state: WorldState,
   c: Company,
   modelId: string,
-  opts: { base: string; config: CabinConfig; ageYears: number; condition: number; ownership: 'owned' | 'leased'; purchasePrice: Cents; deliveryDays: number; lease?: Aircraft['lease']; flightHours?: number },
+  opts: { base: string; config: CabinConfig; ageYears: number; condition: number; ownership: 'owned' | 'leased'; purchasePrice: Cents; deliveryHours: number; lease?: Aircraft['lease']; flightHours?: number },
 ): Aircraft {
   const day = dayOf(state.tick);
   const model = MODELS[modelId];
@@ -150,8 +150,8 @@ export function addAircraft(
     lease: opts.lease,
     config: opts.config,
     base: opts.base,
-    status: opts.deliveryDays > 0 ? 'delivering' : 'active',
-    statusUntilTick: state.tick + opts.deliveryDays * 24,
+    status: opts.deliveryHours > 0 ? 'delivering' : 'active',
+    statusUntilTick: state.tick + opts.deliveryHours,
     condition: opts.condition,
     flightHours: opts.flightHours ?? Math.round(opts.ageYears * 3000),
     cycles: Math.round((opts.flightHours ?? opts.ageYears * 3000) / 2),
@@ -161,6 +161,8 @@ export function addAircraft(
     purchasePrice: opts.purchasePrice,
     bookValue: opts.purchasePrice,
     rotations: [],
+    loc: opts.base,
+    inFlight: null,
     perf: [],
   };
   void model;
@@ -205,7 +207,7 @@ export function applyStartingPackage(state: WorldState, c: Company, pkg: Startin
         condition: 92 - a.age,
         ownership: 'leased',
         purchasePrice: marketValueFor(state, model, a.age, 90),
-        deliveryDays: 0,
+        deliveryHours: 0,
         lease: { type: 'operating', monthlyPayment: q.monthlyPayment, deposit: q.deposit, startDay: day, endDay: day + 72 * 30, termMonths: 72, residual: 0 },
       });
     }

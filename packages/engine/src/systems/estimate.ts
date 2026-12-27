@@ -4,6 +4,7 @@
  * UI and AI route planning (so AI has no information advantage).
  */
 import type { CabinClass, Company, Route, WorldState } from '../types';
+import { etopsBlock } from './dispatch';
 import { MODELS, presetConfig, totalSeats, type CabinConfig } from '../data/aircraft';
 import { AIRPORTS } from '../data/airports';
 import { cents, type Cents } from '../core/money';
@@ -121,7 +122,7 @@ export function estimateRoute(
 ): RouteEstimate {
   const model = MODELS[modelId];
   const d = distanceBetween(origin, destination);
-  const block = blockMinutes(d, model);
+  const block = blockMinutes(d, model, origin, destination);
   const turn = turnaroundMinutes(state, c, model, destination) + turnaroundMinutes(state, c, model, origin);
   const config = opts.config ?? presetConfig(model, 'economy');
   const prices = opts.prices ?? defaultPrices(state, c, origin, destination);
@@ -136,6 +137,12 @@ export function estimateRoute(
   } else if (AIRPORTS[origin].runwayM < model.runwayM || AIRPORTS[destination].runwayM < model.runwayM) {
     feasible = false;
     reason = 'Runway too short';
+  } else {
+    const e = etopsBlock(c, model, origin, destination);
+    if (e) {
+      feasible = false;
+      reason = e;
+    }
   }
   const freq = weeklyRoundTrips / 7;
   const cabinQ = CABIN_Q[model.category];

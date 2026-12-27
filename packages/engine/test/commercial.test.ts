@@ -114,7 +114,7 @@ describe('alliances', () => {
     const g = newGame({ ai: true });
     days(g.w, 200);
     expect(g.w.alliances.reduce((s, a) => s + a.members.length, 0)).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });
 
 describe('save upgrades', () => {

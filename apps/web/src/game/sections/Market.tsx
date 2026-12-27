@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useCommand, useGame, useGameState, useView, type ViewData } from '../../api';
-import { money, num, pct } from '../../format';
+import { money, num, pct, hours } from '../../format';
 import { Aircraft3D } from '../Aircraft3D';
 import { AircraftArt } from '../../art/AircraftArt';
+import { Photo, aircraftPhotoKey } from '../../art/Photo';
 import { Card, PageHeader, Spinner, Tabs, Modal, Field, Badge, KV, NumberLine, Stat } from '../../ui';
 
 type NewModel = ViewData['market']['newAircraft'][number];
@@ -109,7 +110,7 @@ export function Market() {
                     <td className="num">{m.fuelKgPerKm.toFixed(1)}</td>
                     <td className="num">{money(m.price)}</td>
                     <td className="num">{money(m.leaseMonthly)}</td>
-                    <td className="num">{m.deliveryDays} d</td>
+                    <td className="num">{hours(m.deliveryHours)}</td>
                     <td className="text-right">
                       {m.grounded ? (
                         <Badge tone="red">Grounded</Badge>
@@ -182,10 +183,15 @@ export function Market() {
 function NewAircraftCard({ m, livery, compared, onCompare, onBuy }: { m: NewModel; livery: { color: string; code: string; name: string }; compared: boolean; onCompare: () => void; onBuy: () => void }) {
   return (
     <div className={`card overflow-hidden flex flex-col ${compared ? 'outline-2 outline-accent -outline-offset-1' : ''}`}>
-      <div className="relative bg-[#e9eef3] border-b border-line-2 px-2 pt-4 pb-1 h-[104px] flex items-end">
-        <AircraftArt category={m.category} name={m.name} freighter={m.freighter} color={livery.color} code={livery.code} airline={livery.name} className="w-full h-[84px]" />
-        <span className="absolute left-2 top-1.5 micro">{m.manufacturer}</span>
-        <span className="absolute right-2 top-1.5 micro capitalize">{m.category}</span>
+      <Photo k={aircraftPhotoKey(m.name, m.category)} small className="h-[120px]">
+        <div className="absolute inset-0 scrim-b" />
+        <span className="absolute left-2 top-1.5 z-[1] rounded-[3px] bg-black/45 px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-[0.06em] text-white/90">{m.manufacturer}</span>
+        <span className="absolute right-2 top-1.5 z-[1] rounded-[3px] bg-black/45 px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-[0.06em] text-white/90">{m.category}</span>
+        <span className="absolute left-2 bottom-1 z-[1] text-[10px] text-white/60">{m.family ?? m.name} type photo</span>
+      </Photo>
+      <div className="flex items-center gap-2 border-b border-line-2 bg-head px-2 h-[44px]">
+        <AircraftArt category={m.category} name={m.name} freighter={m.freighter} color={livery.color} code={livery.code} airline={livery.name} className="h-[38px] w-auto flex-1" />
+        <span className="micro shrink-0">Your livery</span>
       </div>
       <div className="p-3 flex-1 flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">
@@ -197,7 +203,7 @@ function NewAircraftCard({ m, livery, compared, onCompare, onBuy }: { m: NewMode
             [m.freighter ? `${num(m.cargoKg / 1000)} t` : num(m.seatUnits), m.freighter ? 'Payload' : 'Seats'],
             [`${num(m.rangeKm / 1000, 1)}k`, 'Range km'],
             [m.fuelKgPerKm.toFixed(1), 'Fuel kg/km'],
-            [`${m.deliveryDays}d`, 'Delivery'],
+            [hours(m.deliveryHours), 'Delivery'],
           ].map(([v, k]) => (
             <div key={k} className="tile px-1 py-1">
               <div className="text-sm font-semibold tabular-nums">{v}</div>
@@ -240,7 +246,7 @@ function Comparison({ models, livery, onRemove }: { models: NewModel[]; livery: 
     { label: 'List price', value: (m) => m.price, fmt: (v) => money(v), better: 'low' },
     { label: 'Price per seat', value: (m) => m.price / Math.max(1, m.freighter ? m.cargoKg / 100 : m.seatUnits), fmt: (v) => money(v), better: 'low' },
     { label: 'Operating lease / month', value: (m) => m.leaseMonthly, fmt: (v) => money(v), better: 'low' },
-    { label: 'Delivery (days)', value: (m) => m.deliveryDays, fmt: (v) => num(v), better: 'low' },
+    { label: 'Delivery', value: (m) => m.deliveryHours, fmt: (v) => hours(v), better: 'low' },
   ];
   return (
     <Card title={`Comparing ${models.length} aircraft`} bodyClass="overflow-x-auto">
@@ -389,7 +395,7 @@ function AcquireModal({ target, bases, onClose }: { target: { kind: 'new'; m: Ne
               <KV k="Ownership" v="Transfers at end of term" />
             </>
           )}
-          {isNew && <KV k="Delivery" v={`${mode === 'lease' || mode === 'financeLease' ? target.m.leaseDeliveryDays : target.m.deliveryDays} days`} />}
+          {isNew && <KV k="Delivery" v={`${mode === 'lease' || mode === 'financeLease' ? hours(target.m.leaseDeliveryHours) : hours(target.m.deliveryHours)}`} />}
           <KV k="Your cash" v={fin.data ? money(fin.data.cash) : '-'} />
         </div>
         <div className="flex justify-end gap-2">

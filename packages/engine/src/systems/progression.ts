@@ -2,6 +2,7 @@
  * ResearchManager, TechnologyManager, skills, upgrades, company levels and
  * achievements.
  */
+import { TIMING, levelHours } from '../data/timing';
 import type { Company, WorldState } from '../types';
 import { TECH_BY_ID, SKILL_BY_ID, UPGRADE_BY_ID, skillCost, TECHS } from '../data/progression';
 import { AIRPORTS } from '../data/airports';
@@ -74,8 +75,13 @@ export function cancelResearch(c: Company, techId: string): void {
   assert(c.research.active.length < before, 'Not in progress.');
 }
 
-function researchDaily(state: WorldState, c: Company): void {
-  const rp = researchPointsPerDay(state, c);
+/** Research points earned per real hour (see TIMING.researchRpPerHourFactor). */
+export function researchPointsPerHour(state: WorldState, c: Company): number {
+  return researchPointsPerDay(state, c) * TIMING.researchRpPerHourFactor;
+}
+
+function researchHourly(state: WorldState, c: Company): void {
+  const rp = researchPointsPerHour(state, c);
   c.research.points = rp;
   if (c.research.active.length === 0) return;
   const each = rp / c.research.active.length;
@@ -120,16 +126,15 @@ export function learnSkill(state: WorldState, c: Company, skillId: string): void
   if (c.cash < money) throw new GameError(`Training costs ${(money / 100).toLocaleString()} USD.`);
   c.skillPoints -= cost.points;
   book(c, 'training', -money);
-  c.skills[skillId] = { level: cur, pendingLevel: cur + 1, trainingUntilDay: dayOf(state.tick) + cost.days };
+  c.skills[skillId] = { level: cur, pendingLevel: cur + 1, trainingUntilTick: state.tick + cost.hours };
 }
 
-function skillsDaily(state: WorldState, c: Company): void {
-  const day = dayOf(state.tick);
+function skillsHourly(state: WorldState, c: Company): void {
   for (const [id, s] of Object.entries(c.skills)) {
-    if (s.pendingLevel && (s.trainingUntilDay ?? 0) <= day) {
+    if (s.pendingLevel && (s.trainingUntilTick ?? 0) <= state.tick) {
       s.level = s.pendingLevel;
       delete s.pendingLevel;
-      delete s.trainingUntilDay;
+      delete s.trainingUntilTick;
       pushNews(state, { category: 'company', headline: `Executive training complete: ${SKILL_BY_ID[id].name} ${s.level}`, body: 'The new skill level is now active.', companyId: c.id, private: true });
     }
   }
@@ -150,20 +155,25 @@ export function buyUpgrade(state: WorldState, c: Company, upgradeId: string): vo
   const cost = cents(lv.costM * 1e8 * state.economy.inflationIndex);
   if (c.cash < cost) throw new GameError(`Upgrade costs ${(cost / 100).toLocaleString()} USD.`);
   book(c, 'infrastructure', -cost);
-  c.upgrades[upgradeId] = { level, installingLevel: level + 1, doneDay: dayOf(state.tick) + lv.days };
+  c.upgrades[upgradeId] = { level, installingLevel: level + 1, doneTick: state.tick + levelHours(TIMING.upgradeInstallHours, level + 1) };
+}
+
+function upgradesHourly(state: WorldState, c: Company): void {
+  for (const [id, u] of Object.entries(c.upgrades)) {
+    const def = UPGRADE_BY_ID[id];
+    if (u.installingLevel && (u.doneTick ?? 0) <= state.tick) {
+      u.level = u.installingLevel;
+      delete u.installingLevel;
+      delete u.doneTick;
+      pushNews(state, { category: 'company', headline: `${def.name} level ${u.level} is operational`, body: def.description, companyId: c.id, private: true });
+    }
+  }
 }
 
 function upgradesDaily(state: WorldState, c: Company): void {
-  const day = dayOf(state.tick);
   let upkeepK = 0;
   for (const [id, u] of Object.entries(c.upgrades)) {
     const def = UPGRADE_BY_ID[id];
-    if (u.installingLevel && (u.doneDay ?? 0) <= day) {
-      u.level = u.installingLevel;
-      delete u.installingLevel;
-      delete u.doneDay;
-      pushNews(state, { category: 'company', headline: `${def.name} level ${u.level} is operational`, body: def.description, companyId: c.id, private: true });
-    }
     for (let i = 0; i < u.level; i++) upkeepK += def.levels[i].upkeepK;
   }
   if (upkeepK > 0) book(c, 'administration', -cents((upkeepK * 1e5 * state.economy.inflationIndex) / 30));
@@ -300,9 +310,14 @@ function achievementsDaily(state: WorldState, c: Company): void {
 }
 
 /** All daily progression for one company. */
+/** Hourly progress: research, executive training and upgrade installations. */
+export function progressionHourly(state: WorldState, c: Company): void {
+  researchHourly(state, c);
+  skillsHourly(state, c);
+  upgradesHourly(state, c);
+}
+
 export function progressionDaily(state: WorldState, c: Company): void {
-  researchDaily(state, c);
-  skillsDaily(state, c);
   upgradesDaily(state, c);
   const last = c.history[c.history.length - 1];
   if (last) {

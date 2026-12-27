@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { X, Loader2, AlertTriangle, AlertOctagon, Info, ChevronRight } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, BarChart, Bar, LineChart, Line, Legend, PieChart, Pie, Cell } from 'recharts';
 import { compactNum, money } from './format';
+import { Photo } from './art/Photo';
 
 export function Card({ title, actions, children, className = '', bodyClass = 'card-b' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; bodyClass?: string }) {
   return (
@@ -39,15 +40,49 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   );
 }
 
-export function Modal({ title, onClose, children, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
+/**
+ * Page hero: a photograph with a dark scrim, the page title and optional key
+ * figures. Gives every section its own visual identity.
+ */
+export function PageHero({ photo, kicker, title, subtitle, actions, children, height = 'min-h-[150px]', position }: { photo: string; kicker?: ReactNode; title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children?: ReactNode; height?: string; position?: string }) {
+  return (
+    <Photo k={photo} className={`rounded-[10px] border border-navy-line ${height}`} position={position}>
+      <div className="absolute inset-0 scrim-l" />
+      <div className="relative z-[1] flex h-full min-h-[inherit] flex-col justify-between gap-3 px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 max-w-[720px]">
+            {kicker && <div className="micro !text-[#8fb3d9] mb-1">{kicker}</div>}
+            <h1 className="text-[26px] leading-[32px] font-semibold tracking-[-0.015em] text-white">{title}</h1>
+            {subtitle && <p className="text-sm text-navy-text mt-1">{subtitle}</p>}
+          </div>
+          {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
+        </div>
+        {children && <div className="flex flex-wrap items-end gap-2">{children}</div>}
+      </div>
+    </Photo>
+  );
+}
+
+/** Key figure on a dark hero band. */
+export function HeroStat({ label, value, sub, tone }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: string }) {
+  return (
+    <div className="chip-dark min-w-[118px]">
+      <div className="micro !text-navy-dim">{label}</div>
+      <div className={`text-lg font-semibold tabular-nums leading-tight ${tone ?? 'text-white'}`}>{value}</div>
+      {sub && <div className="text-[11px] text-navy-dim leading-tight">{sub}</div>}
+    </div>
+  );
+}
+
+export function Modal({ title, onClose, children, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean | 'x' }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0b1220]/45 p-4 pt-[8vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`w-full bg-panel border border-line rounded-[10px] shadow-[0_16px_48px_rgb(11_18_32/0.22)] ${wide ? 'max-w-4xl' : 'max-w-lg'}`}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 backdrop-blur-[2px] p-4 pt-[8vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" className={`w-full bg-panel border border-line rounded-[12px] shadow-[0_24px_64px_rgb(0_0_0/0.6)] window-in ${wide === 'x' ? 'max-w-[1180px]' : wide ? 'max-w-4xl' : 'max-w-lg'}`}>
         <div className="flex items-center justify-between h-[46px] pl-4 pr-2 border-b border-line-2">
           <h2 className="text-base font-semibold text-ink">{title}</h2>
           <button className="grid place-items-center h-[30px] w-[30px] rounded-[6px] text-ink-3 hover:bg-head hover:text-ink" onClick={onClose} aria-label="Close">
@@ -103,7 +138,7 @@ export function Badge({ children, tone = 'slate' }: { children: ReactNode; tone?
     red: 'bg-bad-bg text-bad',
     amber: 'bg-warn-bg text-warn',
     blue: 'bg-sel text-accent',
-    violet: 'bg-[#efe9fb] text-[#5b3fa0]',
+    violet: 'bg-[#8b6cf0]/15 text-[#b9a6ff]',
   }[tone];
   return <span className={`pill ${t}`}>{children}</span>;
 }
@@ -165,12 +200,12 @@ export function KV({ k, v }: { k: ReactNode; v: ReactNode }) {
 
 // ------------------------------------------------------------------ Charts
 
-export const CHART_COLORS = ['#2a66ad', '#12a4b6', '#c98a12', '#1c7c4a', '#6a52b8', '#c0392b', '#b8457a', '#d0681e', '#6b7685', '#0e2643', '#6b8a1f', '#4f86c0'];
+export const CHART_COLORS = ['#3f86ff', '#3fd3e3', '#f5b63f', '#22c58b', '#8b6cf0', '#f0524f', '#e26aa8', '#f08a3c', '#8d94a5', '#5b9cf5', '#9ccc3a', '#c7a6ff'];
 /** Semantic chart colors shared by every page. */
-export const C = { revenue: '#2a66ad', expenses: '#c0392b', profit: '#1c7c4a', pax: '#12a4b6', fleet: '#0e2643', lf: '#c98a12', cash: '#2a66ad', valuation: '#6a52b8' };
+export const C = { revenue: '#3f86ff', expenses: '#f0524f', profit: '#22c58b', pax: '#3fd3e3', fleet: '#c7a6ff', lf: '#f5b63f', cash: '#3f86ff', valuation: '#8b6cf0' };
 
-const axis = { stroke: '#5d6672', fontSize: 11, tickLine: false, axisLine: { stroke: '#dcd9d1' } } as const;
-const tooltipStyle = { contentStyle: { background: '#ffffff', border: '1px solid #dcd9d1', borderRadius: 6, fontSize: 12, padding: '6px 9px', boxShadow: '0 4px 14px rgb(16 24 40 / 0.08)' }, labelStyle: { color: '#121820', fontWeight: 600 } } as const;
+const axis = { stroke: '#8d94a5', fontSize: 11, tickLine: false, axisLine: { stroke: 'rgba(255,255,255,0.1)' } } as const;
+const tooltipStyle = { contentStyle: { background: '#1b1e27', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, fontSize: 12, padding: '6px 9px', color: '#f2f4f8', boxShadow: '0 10px 28px rgb(0 0 0 / 0.5)' }, labelStyle: { color: '#f2f4f8', fontWeight: 600 }, itemStyle: { color: '#c8cdd8' } } as const;
 
 type Series = { key: string; label: string; color?: string };
 
@@ -186,7 +221,7 @@ export function MoneyArea({ data, series, height = 220, xKey = 'label', stacked 
             </linearGradient>
           ))}
         </defs>
-        <CartesianGrid stroke="#e9e7e1" vertical={false} />
+        <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={30} />
         <YAxis {...axis} width={62} tickFormatter={(v) => money(v)} />
         <Tooltip {...tooltipStyle} formatter={(v) => money(Number(v))} />
@@ -202,7 +237,7 @@ export function NumberLine({ data, series, height = 220, xKey = 'label', format 
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="#e9e7e1" vertical={false} />
+        <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={30} />
         <YAxis {...axis} width={56} tickFormatter={(v) => format(Number(v))} />
         <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} />
@@ -219,10 +254,10 @@ export function SimpleBars({ data, series, height = 220, xKey = 'label', format 
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="#e9e7e1" vertical={false} />
+        <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
         <XAxis dataKey={xKey} {...axis} minTickGap={10} />
         <YAxis {...axis} width={62} tickFormatter={(v) => format(Number(v))} />
-        <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} cursor={{ fill: '#f2f6fc' }} />
+        <Tooltip {...tooltipStyle} formatter={(v) => format(Number(v))} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
         {series.map((s, i) => (
           <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color ?? CHART_COLORS[i]} radius={0} stackId={stacked ? '1' : undefined} isAnimationActive={false} />
         ))}

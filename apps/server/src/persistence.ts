@@ -4,6 +4,9 @@
  * the same transaction so they never drift from the snapshot.
  */
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { STATE_VERSION, upgradeState, valuation, type WorldState } from '@ae/engine';
 import { prisma } from './db';
 
@@ -18,7 +21,7 @@ export function decodeState(data: Uint8Array): WorldState {
   if (!(state.version <= STATE_VERSION)) {
     throw new Error(`Save format v${state.version} is not supported: it is newer than this server (v${STATE_VERSION}).`);
   }
-  return upgradeState(state);
+  return upgradeState(state, Date.now());
 }
 
 export interface SaveCursor {
@@ -127,4 +130,23 @@ export async function loadLatest(worldId: string): Promise<WorldState | null> {
   const snap = await prisma.worldSnapshot.findFirst({ where: { worldId }, orderBy: { id: 'desc' } });
   if (!snap) return null;
   return decodeState(snap.data);
+}
+
+/**
+ * Before a save-format change is applied to existing worlds, copy the SQLite
+ * database once (prisma/data/backups/airline.pre-v<N>.db). Worlds are migrated
+ * lazily on load, so the copy holds every world in its old format.
+ */
+export function backupDatabaseBeforeMigration(): string | null {
+  const url = process.env.DATABASE_URL ?? '';
+  if (!url.startsWith('file:')) return null;
+  const prismaDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'prisma');
+  const db = resolve(prismaDir, url.slice('file:'.length));
+  if (!existsSync(db)) return null;
+  const dir = join(dirname(db), 'backups');
+  const target = join(dir, `airline.pre-v${STATE_VERSION}.db`);
+  if (existsSync(target)) return null;
+  mkdirSync(dir, { recursive: true });
+  copyFileSync(db, target);
+  return target;
 }

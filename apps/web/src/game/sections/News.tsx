@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useGameState, useView, type ViewData } from '../../api';
 import { pct } from '../../format';
 import { Card, Spinner, Empty, Badge, SectionLabel } from '../../ui';
+import { Photo, newsPhotoKey } from '../../art/Photo';
 
 const CATS = ['all', 'mine', 'economy', 'event', 'airport', 'industry', 'competitor', 'company', 'achievement', 'warning'] as const;
 const CAT_LABEL: Record<string, string> = { all: 'Front page', mine: 'My airline', economy: 'Economy', event: 'World events', airport: 'Airports', industry: 'Industry', competitor: 'Competitors', company: 'Company', achievement: 'Achievements', warning: 'Warnings' };
@@ -22,9 +23,11 @@ function Kicker({ n }: { n: Item }) {
   );
 }
 
-function Article({ n }: { n: Item }) {
+function Article({ n, photo, avoid }: { n: Item; photo?: boolean; avoid?: string }) {
+  const k = newsPhotoKey(n.category, n.headline);
   return (
     <article className="break-inside-avoid pb-3 mb-3 border-b border-line-2">
+      {photo && <Photo k={k === avoid ? 'apron2' : k} small className="mb-2 h-[120px] rounded-[3px]" />}
       <Kicker n={n} />
       <h3 className="text-[15px] leading-snug font-bold text-ink" style={SERIF}>
         {n.headline}
@@ -100,6 +103,12 @@ export function News() {
             </button>
           ))}
         </nav>
+        {lead && (lead.category === 'event' || lead.category === 'warning') && (
+          <div className="-mt-2 mb-4 flex items-center gap-2 bg-bad px-3 py-1.5 text-white">
+            <span className="text-[11px] font-bold uppercase tracking-[0.12em]">Breaking</span>
+            <span className="text-sm" style={SERIF}>{lead.headline}</span>
+          </div>
+        )}
         {!lead ? (
           <Empty>No news in this section.</Empty>
         ) : (
@@ -107,6 +116,9 @@ export function News() {
             <div className="min-w-0">
               <section className="grid gap-5 lg:grid-cols-[1.6fr_1fr] pb-4 mb-4 border-b border-ink/70">
                 <article>
+                  <Photo k={newsPhotoKey(lead.category, lead.headline)} className="mb-3 h-[260px] rounded-[3px]">
+                    <span className="absolute left-2 top-2 z-[1] rounded-[2px] bg-bad px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.1em] text-white">Top story</span>
+                  </Photo>
                   <Kicker n={lead} />
                   <h2 className="text-[28px] leading-[1.15] font-bold text-ink" style={SERIF}>
                     {lead.headline}
@@ -117,8 +129,8 @@ export function News() {
                   <div className="text-[11px] text-ink-4 mt-2 tabular-nums">{lead.date}</div>
                 </article>
                 <div className="lg:border-l lg:border-line lg:pl-5">
-                  {seconds.map((n) => (
-                    <Article key={n.id} n={n} />
+                  {seconds.map((n, i) => (
+                    <Article key={n.id} n={n} photo={i === 0} avoid={newsPhotoKey(lead.category, lead.headline)} />
                   ))}
                 </div>
               </section>
@@ -131,8 +143,8 @@ export function News() {
                     <span className="flex-1 border-t border-line" />
                   </div>
                   <div className="columns-1 md:columns-2 2xl:columns-3 gap-6 [column-rule:1px_solid_var(--color-line-2)]">
-                    {items.map((n) => (
-                      <Article key={n.id} n={n} />
+                    {items.map((n, i) => (
+                      <Article key={n.id} n={n} photo={i === 0 || n.category === 'event'} />
                     ))}
                   </div>
                 </section>

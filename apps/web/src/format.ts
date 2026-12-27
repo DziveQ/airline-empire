@@ -76,3 +76,30 @@ export const CATEGORY_LABEL: Record<string, string> = {
   assetSales: 'Asset sales',
   otherExpense: 'Other expenses',
 };
+
+/** "21:32" at a time zone. */
+export function localTime(tz: string, ms: number): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
+}
+
+/** Local hour (0-23) at a time zone. */
+export function localHour(tz: string, ms: number): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(ms));
+}
+
+/** "UTC+7", "UTC-5", "UTC+5:30" for a time zone at a moment (includes daylight saving). */
+export function utcOffsetLabel(tz: string, ms: number): string {
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(ms).find((p) => p.type === 'timeZoneName')?.value ?? 'GMT';
+  const off = name.replace('GMT', '');
+  return off ? `UTC${off.replace('-', '−')}` : 'UTC±0';
+}
+
+/** "45 min", "6 h", "2 d 4 h" from hours. */
+export function hours(h: number | null | undefined): string {
+  if (h === null || h === undefined) return '–';
+  if (h < 1) return `${Math.round(h * 60)} min`;
+  if (h < 24) return `${Math.round(h)} h`;
+  const d = Math.floor(h / 24);
+  const r = Math.round(h - d * 24);
+  return r ? `${d} d ${r} h` : `${d} d`;
+}

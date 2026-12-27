@@ -1,3 +1,4 @@
+import { TIMING } from '../data/timing';
 import type { Aircraft, Company, WorldState } from '../types';
 import { MODELS, type AircraftModel } from '../data/aircraft';
 import { cents, annuityPayment, type Cents } from '../core/money';
@@ -80,9 +81,14 @@ export function ratingSpread(rating: string): number {
   return t[rating] ?? 0.04;
 }
 
-/** Days until a newly ordered aircraft is delivered. */
-export function deliveryDays(state: WorldState, model: AircraftModel): number {
-  return model.leadDays + (state.productionDelay[model.id] ?? 0);
+/** Hours until a newly ordered aircraft is delivered (see TIMING). */
+export function deliveryHours(state: WorldState, model: AircraftModel): number {
+  return Math.max(1, Math.round((model.leadDays + (state.productionDelay[model.id] ?? 0)) * TIMING.newDeliveryHoursPerLeadDay));
+}
+
+/** Hours until a new aircraft leased from a lessor is delivered. */
+export function lessorDeliveryHours(state: WorldState, model: AircraftModel): number {
+  return TIMING.lessorDeliveryHours + Math.round(deliveryHours(state, model) / 4);
 }
 
 const REG_PREFIX: Record<string, string> = {
@@ -146,9 +152,10 @@ export function cCheckCost(state: WorldState, ac: Aircraft): Cents {
   return cents(newPrice(state, model) * 0.006 * (1 + aircraftAge(state, ac) * 0.03) * state.economy.maintenanceCostIndex);
 }
 
-export function cCheckDays(state: WorldState, c: Company, ac: Aircraft): number {
+export function cCheckHours(state: WorldState, c: Company, ac: Aircraft): number {
   const mods = getModifiers(state, c);
   const hangar = c.bases[ac.base]?.facilities.maintenance ?? 0;
-  const base = ac.modelId && MODELS[ac.modelId].category === 'widebody' ? 16 : 11;
-  return Math.max(3, Math.round(base * (1 - mods.maintenanceDowntime) * (1 - 0.08 * hangar)));
+  const t = TIMING.cCheckHours;
+  const base = ac.modelId && MODELS[ac.modelId].category === 'widebody' ? t.widebody : t.narrowbody;
+  return Math.max(t.minimum, Math.round(base * (1 - mods.maintenanceDowntime) * (1 - 0.08 * hangar)));
 }

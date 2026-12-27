@@ -1,0 +1,314 @@
+{
+ "a320": {
+  "file": "a320.jpg",
+  "title": "Frontier Airbus A320neo N354FR BWI MD1.jpg",
+  "artist": "Acroterion",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Frontier_Airbus_A320neo_N354FR_BWI_MD1.jpg",
+  "caption": "Airbus A320neo family jet in flight"
+ },
+ "a321": {
+  "file": "a321.jpg",
+  "title": "Airbus Industrie A321neo D-AVXA (29428329122).jpg",
+  "artist": "BriYYZ from Toronto, Canada",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airbus_Industrie_A321neo_D-AVXA_(29428329122).jpg",
+  "caption": "Airbus A321neo in Airbus livery climbing out"
+ },
+ "a220": {
+  "file": "a220.jpg",
+  "title": "Airbus A220-300.jpg",
+  "artist": "Romain COUPY",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airbus_A220-300.jpg",
+  "caption": "Airbus A220 in Airbus livery"
+ },
+ "a330": {
+  "file": "a330.jpg",
+  "title": "Airbus A330neo F-WTTN 39.jpg",
+  "artist": "New York-air",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airbus_A330neo_F-WTTN_39.jpg",
+  "caption": "Airbus A330neo test aircraft in Airbus livery"
+ },
+ "a350": {
+  "file": "a350.jpg",
+  "title": "Airbus A350-900 XWB Airbus Industries (AIB) MSN 001 - F-WXWB (9087432464).jpg",
+  "artist": "Laurent ERRERA from L'Union, France",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airbus_A350-900_XWB_Airbus_Industries_(AIB)_MSN_001_-_F-WXWB_(9087432464).jpg",
+  "caption": "Airbus A350 in Airbus livery"
+ },
+ "a380": {
+  "file": "a380.jpg",
+  "title": "Airbus A380-800 Airbus Industries (AIB) \"House colors\" F-WWOW - MSN 001 (9880882506).jpg",
+  "artist": "Laurent ERRERA from L'Union, France",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airbus_A380-800_Airbus_Industries_(AIB)_%22House_colors%22_F-WWOW_-_MSN_001_(9880882506).jpg",
+  "caption": "Airbus A380 in Airbus livery taking off"
+ },
+ "b737": {
+  "file": "b737.jpg",
+  "title": "American Boeing 737-8 MAX N321TG BWI MD1.jpg",
+  "artist": "Acroterion",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:American_Boeing_737-8_MAX_N321TG_BWI_MD1.jpg",
+  "caption": "Boeing 737 MAX on approach"
+ },
+ "b747": {
+  "file": "b747.jpg",
+  "title": "Boeing 747-8 first flight Everett, WA.jpg",
+  "artist": "Boeing Dreamscape",
+  "license": "CC BY 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Boeing_747-8_first_flight_Everett,_WA.jpg",
+  "caption": "Boeing 747-8 in Boeing livery in flight"
+ },
+ "b767": {
+  "file": "b767.jpg",
+  "title": "AIR DO Boeing 767-300ER JA01HD in Hakodate.jpg",
+  "artist": "Kuroc622",
+  "license": "CC0",
+  "page": "https://commons.wikimedia.org/wiki/File:AIR_DO_Boeing_767-300ER_JA01HD_in_Hakodate.jpg",
+  "caption": "Boeing 767 landing"
+ },
+ "b777": {
+  "file": "b777.jpg",
+  "title": "777X Roll-Out (46457914305).jpg",
+  "artist": "Dan Nevill from Seattle, WA, United States",
+  "license": "CC BY 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:777X_Roll-Out_(46457914305).jpg",
+  "caption": "Boeing 777X in Boeing livery"
+ },
+ "b787": {
+  "file": "b787.jpg",
+  "title": "Boeing 787 roll-out starboard view.jpg",
+  "artist": "Altair78 (derivative work)",
+  "license": "CC BY 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Boeing_787_roll-out_starboard_view.jpg",
+  "caption": "Boeing 787 Dreamliner in Boeing livery"
+ },
+ "ejet": {
+  "file": "ejet.jpg",
+  "title": "Paris Air Show 2019, Le Bourget (SIAE0710).jpg",
+  "artist": "Matti Blume",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Paris_Air_Show_2019,_Le_Bourget_(SIAE0710).jpg",
+  "caption": "Embraer E195-E2 demonstrator"
+ },
+ "crj": {
+  "file": "crj.jpg",
+  "title": "Air Canada C-GDJZ Bombardier CRJ900 ATL0514 (52927825234).jpg",
+  "artist": "formulanone",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Air_Canada_C-GDJZ_Bombardier_CRJ900_ATL0514_(52927825234).jpg",
+  "caption": "Bombardier CRJ900 regional jet"
+ },
+ "atr": {
+  "file": "atr.jpg",
+  "title": "ATR 72-600 ATR house colors F-WWEY - MSN 98 retusche.jpg",
+  "artist": "Laurent ERRERA from L'Union, France, derivative work Lämpel",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:ATR_72-600_ATR_house_colors_F-WWEY_-_MSN_98_retusche.jpg",
+  "caption": "ATR 72-600 in ATR livery"
+ },
+ "freighter": {
+  "file": "freighter.jpg",
+  "title": "Air China Cargo Boeing 777F B-2097 at Schiphol 27-08-2021.jpg",
+  "artist": "Robbie Klinkenberg",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Air_China_Cargo_Boeing_777F_B-2097_at_Schiphol_27-08-2021.jpg",
+  "caption": "Boeing 777 Freighter on the runway"
+ },
+ "airport_aerial": {
+  "file": "airport_aerial.jpg",
+  "title": "Airport FRA Kimorg-20090331-125204+0200 (Mathias Ortmann) retouched.jpg",
+  "artist": "Mathias Ortmann",
+  "license": "CC BY 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airport_FRA_Kimorg-20090331-125204%2B0200_(Mathias_Ortmann)_retouched.jpg",
+  "caption": "Aerial view of a major airport"
+ },
+ "apron": {
+  "file": "apron.jpg",
+  "title": "Aerologic 777-200F.jpg",
+  "artist": "Wo st 01",
+  "license": "CC BY-SA 3.0 de",
+  "page": "https://commons.wikimedia.org/wiki/File:Aerologic_777-200F.jpg",
+  "caption": "Terminal apron with aircraft on stand"
+ },
+ "apron2": {
+  "file": "apron2.jpg",
+  "title": "LATAM Airbus A320 being serviced at São Paulo-Guarulhos International Airport.jpg",
+  "artist": "Wilfredor",
+  "license": "CC0",
+  "page": "https://commons.wikimedia.org/wiki/File:LATAM_Airbus_A320_being_serviced_at_S%C3%A3o_Paulo-Guarulhos_International_Airport.jpg",
+  "caption": "Aircraft on stand during turnaround"
+ },
+ "tower": {
+  "file": "tower.jpg",
+  "title": "Aeropuerto Internacional Santiago Mariño.jpg",
+  "artist": "Wilfredo Rodríguez (Wilfredor)",
+  "license": "CC BY-SA 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Aeropuerto_Internacional_Santiago_Mari%C3%B1o.jpg",
+  "caption": "Airport control tower"
+ },
+ "runway_night": {
+  "file": "runway_night.jpg",
+  "title": "JA07RJ at Fukuoka Airport runway; 2016.jpg",
+  "artist": "tsuna72 from Fukuoka, Japan",
+  "license": "CC BY 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:JA07RJ_at_Fukuoka_Airport_runway;_2016.jpg",
+  "caption": "Airliner on the runway at night"
+ },
+ "gate": {
+  "file": "gate.jpg",
+  "title": "2011-02-08 15-08-48 South Africa - Crossroads.jpg",
+  "artist": "Hansueli Krapf",
+  "license": "CC BY-SA 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:2011-02-08_15-08-48_South_Africa_-_Crossroads.jpg",
+  "caption": "Airliner at the gate on a jet bridge"
+ },
+ "cabin_economy": {
+  "file": "cabin_economy.jpg",
+  "title": "A380 interior.jpg",
+  "artist": "L. Shyamal",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:A380_interior.jpg",
+  "caption": "Economy class cabin"
+ },
+ "cabin_business": {
+  "file": "cabin_business.jpg",
+  "title": "Business class cabin of B-6969 (20191225075028).jpg",
+  "artist": "N509FZ",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Business_class_cabin_of_B-6969_(20191225075028).jpg",
+  "caption": "Business class suites"
+ },
+ "lounge": {
+  "file": "lounge.jpg",
+  "title": "ArlandaSkyteamLounge.JPG",
+  "artist": "Milliped",
+  "license": "CC BY-SA 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:ArlandaSkyteamLounge.JPG",
+  "caption": "Airport lounge"
+ },
+ "cockpit": {
+  "file": "cockpit.jpg",
+  "title": "C-141C Glass Cockpit Upgrade.JPEG",
+  "artist": "TSGT LANCE CHEUNG, USAF.",
+  "license": "Public domain",
+  "page": "https://commons.wikimedia.org/wiki/File:C-141C_Glass_Cockpit_Upgrade.JPEG",
+  "caption": "Airliner flight deck"
+ },
+ "engine": {
+  "file": "engine.jpg",
+  "title": "Airbus A350 A7-ALD Rolls-Royce Trent XWB.jpg",
+  "artist": "Captainm",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Airbus_A350_A7-ALD_Rolls-Royce_Trent_XWB.jpg",
+  "caption": "Turbofan engine intake"
+ },
+ "engine_wing": {
+  "file": "engine_wing.jpg",
+  "title": "DSC 8010-F-WZGG - MSN 003 (10512670144).jpg",
+  "artist": "Laurent ERRERA from L'Union, France",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:DSC_8010-F-WZGG_-_MSN_003_(10512670144).jpg",
+  "caption": "Engine on the wing of a widebody jet"
+ },
+ "hangar": {
+  "file": "hangar.jpg",
+  "title": "777X Roll-Out (40407361653).jpg",
+  "artist": "Dan Nevill from Seattle, WA, United States",
+  "license": "CC BY 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:777X_Roll-Out_(40407361653).jpg",
+  "caption": "Widebody jet in a hangar"
+ },
+ "hangar_a380": {
+  "file": "hangar_a380.jpg",
+  "title": "A380 Reveal 2.jpg",
+  "artist": "Xeper",
+  "license": "CC BY-SA 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:A380_Reveal_2.jpg",
+  "caption": "Airbus A380 in a hangar"
+ },
+ "cargo": {
+  "file": "cargo.jpg",
+  "title": "Unit load devices of Korean Air on San Francisco International Airport-0379.jpg",
+  "artist": "Raimond Spekking",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Unit_load_devices_of_Korean_Air_on_San_Francisco_International_Airport-0379.jpg",
+  "caption": "Air cargo containers on the apron"
+ },
+ "assembly": {
+  "file": "assembly.jpg",
+  "title": "At Boeing's Everett factory near Seattle (9130160595).jpg",
+  "artist": "Jetstar Airways",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:At_Boeing%27s_Everett_factory_near_Seattle_(9130160595).jpg",
+  "caption": "Aircraft final assembly hall"
+ },
+ "factory": {
+  "file": "factory.jpg",
+  "title": "Aerial Boeing Everett Factory October 2011.jpg",
+  "artist": "Jeremy Elson",
+  "license": "CC BY-SA 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Aerial_Boeing_Everett_Factory_October_2011.jpg",
+  "caption": "Aircraft factory with new jets on the flight line"
+ },
+ "storm": {
+  "file": "storm.jpg",
+  "title": "2016-07-19 14 30 41 Thundestorm with a large cumulonimbus anvil and mammatus hanging from it over the Blue Ridge Mountains of Shenandoah National Park, viewed from U.S. Route 211 (Lee Highway) just east of Collins Avenue in Luray, Virginia.jpg",
+  "artist": "Famartin",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:2016-07-19_14_30_41_Thundestorm_with_a_large_cumulonimbus_anvil_and_mammatus_hanging_from_it_over_the_Blue_Ridge_Mountains_of_Shenandoah_National_Park,_viewed_from_U.S._Route_211_(Lee_Highway)_just_east_of_Collins_Avenue_in_Luray,_Virginia.jpg",
+  "caption": "Thunderstorm cell"
+ },
+ "wing_clouds": {
+  "file": "wing_clouds.jpg",
+  "title": "Becalmed (95114403).jpeg",
+  "artist": "Jonty Kilpatrick",
+  "license": "CC BY 3.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Becalmed_(95114403).jpeg",
+  "caption": "Wing above the clouds"
+ },
+ "regional_airport": {
+  "file": "regional_airport.jpg",
+  "title": "Alta-lufthavn.jpg",
+  "artist": "Algkalv",
+  "license": "Public domain",
+  "page": "https://commons.wikimedia.org/wiki/File:Alta-lufthavn.jpg",
+  "caption": "Regional airport terminal at dusk"
+ },
+ "terminal": {
+  "file": "terminal.jpg",
+  "title": "Vaernes lufthamn.jpg",
+  "artist": "Bent Sigmund Olsen from Bergen, Norway",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Vaernes_lufthamn.jpg",
+  "caption": "Terminal concourse"
+ },
+ "simulator": {
+  "file": "simulator.jpg",
+  "title": "Full Flight Simulator (5573438825).jpg",
+  "artist": "SuperJet International",
+  "license": "CC BY-SA 2.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Full_Flight_Simulator_(5573438825).jpg",
+  "caption": "Full flight simulator"
+ },
+ "fleet_line": {
+  "file": "fleet_line.jpg",
+  "title": "Boeing 737 MAX grounded aircraft near Boeing Field, April 2019.jpg",
+  "artist": "SounderBruce",
+  "license": "CC BY-SA 4.0",
+  "page": "https://commons.wikimedia.org/wiki/File:Boeing_737_MAX_grounded_aircraft_near_Boeing_Field,_April_2019.jpg",
+  "caption": "New aircraft lined up at the factory airfield"
+ },
+ "landing": {
+  "file": "landing.jpg",
+  "title": "EDDF-StartbahnWest.jpg",
+  "artist": "Wo st 01",
+  "license": "CC BY-SA 3.0 de",
+  "page": "https://commons.wikimedia.org/wiki/File:EDDF-StartbahnWest.jpg",
+  "caption": "Approach to an airport over the wing"
+ }
+}

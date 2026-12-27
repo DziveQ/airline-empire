@@ -1,5 +1,6 @@
 import type { Cents } from './core/money';
 import type { RngState } from './core/rng';
+import type { DispatchOverrides, FlightRelease } from './systems/dispatch';
 import type { CabinConfig } from './data/aircraft';
 import type { FacilityId, Capability } from './data/progression';
 import type { RegionId } from './data/countries';
@@ -133,8 +134,15 @@ export interface WorldState {
   name: string;
   seed: number;
   rng: RngState;
+  /** Hours since the epoch (see core/time.ts). Advanced only by the event queue. */
   tick: number;
-  startYear: number;
+  /** Days since 1970-01-01 of tick 0; always a Monday. */
+  epochDay: number;
+  /** UTC milliseconds the world has been simulated up to. */
+  now: number;
+  /** Pending timed events, sorted by (at, seq). */
+  queue: QueuedEvent[];
+  queueSeq: number;
   difficulty: Difficulty;
   nextId: number;
   economy: EconomyState;
@@ -157,6 +165,31 @@ export interface WorldState {
   /** Daily industry statistics for market share charts. */
   marketHistory: { day: number; shares: Record<string, number> }[];
   alliances: Alliance[];
+}
+
+/**
+ * A timed event in the world queue. `at` is UTC milliseconds; events with
+ * the same `at` run in `seq` order, so processing is deterministic.
+ */
+export interface QueuedEvent {
+  at: number;
+  seq: number;
+  kind: 'hour' | 'flight';
+  flightId?: string;
+  phase?: FlightEventPhase;
+}
+
+/** Per-player presence, used for the "While you were away" report. */
+export interface Presence {
+  seenAt: number;
+  cash: number;
+  flights: number;
+  pax: number;
+  delayed: number;
+  cancelled: number;
+  revenue: number;
+  /** Tick when the player was last seen; news from then on is reported. */
+  tick: number;
 }
 
 export interface Alliance {
@@ -255,7 +288,7 @@ export interface Base {
   openedDay: number;
   facilities: Record<FacilityId, number>;
   /** Facility upgrades under construction. */
-  construction: { facility: FacilityId; level: number; doneDay: number }[];
+  construction: { facility: FacilityId; level: number; doneTick: number }[];
 }
 
 export interface Loan {
@@ -368,11 +401,13 @@ export interface Company {
   xp: number;
   level: number;
   skillPoints: number;
-  skills: Record<string, { level: number; trainingUntilDay?: number; pendingLevel?: number }>;
+  skills: Record<string, { level: number; trainingUntilTick?: number; pendingLevel?: number }>;
   research: { completed: string[]; active: { techId: string; progress: number }[]; budgetPerDay: Cents; points: number };
-  upgrades: Record<string, { level: number; installingLevel?: number; doneDay?: number }>;
+  upgrades: Record<string, { level: number; installingLevel?: number; doneTick?: number }>;
   marketingPerDay: Cents;
   maintenancePolicy: 'minimal' | 'standard' | 'intensive';
+  /** Dispatch policy: default cost index and discretionary extra fuel (minutes of holding). */
+  dispatch?: { costIndex: number; extraFuelMin: number };
   /** Today's running ledger, closed into history at midnight. */
   ledger: Partial<Record<LedgerCategory, Cents>>;
   todayStats: { pax: number; cargoKg: number; flights: number; seats: number; ask: number; rpk: number; delayed: number; cancelled: number; satisfactionSum: number; feedback?: Partial<Record<FeedbackCause, number>>; cancelledPax?: number };
@@ -386,6 +421,8 @@ export interface Company {
   stats: { totalPax: number; totalFlights: number; totalCargoKg: number; totalRevenue: Cents; peakFleet: number; incidents: number; onTime: number; delayed: number; cancelled: number };
   achievements: Record<string, number>;
   lastLevelUpDay?: number;
+  /** Human players only: last time they had the game open. */
+  presence?: Presence;
   /** Operational factors recomputed daily from workforce coverage and quality. */
   ops: OpsFactors;
   /** Labor strike in progress until tick. */
@@ -451,6 +488,12 @@ export interface Aircraft {
   purchasePrice: Cents;
   bookValue: Cents;
   rotations: Rotation[];
+  /** Airport where the aircraft is (or last was) on the ground. */
+  loc?: string;
+  /** Flight the aircraft is flying (off-block to on-block). */
+  inFlight?: string | null;
+  /** Last on-block time, UTC ms. */
+  lastOnBlockAt?: number;
   /** Rolling 30-day stats, one entry per day flown. */
   perf: { day: number; revenue: Cents; cost: Cents; flights: number; pax: number; hours: number }[];
 }
@@ -510,8 +553,48 @@ export interface FlightInstance {
   cargoKg: number;
   cargoRevenue: Cents;
   ancillary: Cents;
+  /** Coarse status kept for boards and counters: 'airborne' covers off-block to on-block. */
   status: 'scheduled' | 'airborne' | 'landed' | 'cancelled' | 'delayed';
+  /** Departure delay in minutes (off-block against scheduled). */
   delayMin: number;
+  /** Scheduled departure and arrival, UTC ms. */
+  std: number;
+  sta: number;
+  phase: FlightPhase;
+  /** Actual time each phase started, UTC ms. */
+  times: Partial<Record<FlightPhase, number>>;
+  /** The lifecycle event this flight expects next (stale events are ignored). */
+  next?: FlightEventPhase;
+  /** Released, but the aircraft has not arrived or an earlier flight still needs it. */
+  waitingAircraft?: boolean;
+  /** Manual dispatch changes made before release. */
+  dispatch?: DispatchOverrides;
+  /** Full dispatch release (kept for human airlines only, to limit save size). */
+  release?: FlightRelease;
+  /** Why the flight was not released or was cancelled. */
+  blocks?: string[];
+  cancelReason?: string;
+  delayCauses?: { code: string; label: string; min: number }[];
+  /** Turnaround before this departure. */
+  turn?: TurnTask[];
+  /** Planned flight times and fuel burn (all airlines). */
+  ops?: { airMin: number; taxiOutMin: number; taxiInMin: number; burnKg: number };
+  /** When the aircraft is ready to push back (doors closed), UTC ms. */
+  readyAt?: number;
+  offload?: { pax: number; cargoKg: number };
+  /** Money for the completed flight (human airlines only). */
+  result?: { revenue: Cents; costs: Record<string, Cents>; profit: Cents };
+}
+
+export type FlightPhase = 'scheduled' | 'planned' | 'released' | 'boarding' | 'offblock' | 'taxi' | 'airborne' | 'landed' | 'onblock' | 'turnaround' | 'completed' | 'cancelled';
+export type FlightEventPhase = 'plan' | 'release' | 'board' | 'offblock' | 'taxi' | 'airborne' | 'landed' | 'onblock' | 'done';
+
+export interface TurnTask {
+  key: string;
+  label: string;
+  start: number;
+  end: number;
+  after: string[];
 }
 
 export type Capabilities = Partial<Record<Capability, boolean>>;

@@ -65,4 +65,6 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('mission.abandon'), missionId: id }),
   z.object({ type: z.literal('alliance.join'), allianceId: id }),
   z.object({ type: z.literal('alliance.leave') }),
+  z.object({ type: z.literal('flight.dispatch'), flightId: z.string().min(1).max(120), costIndex: int(0, 100).optional(), cruiseFL: int(10, 450).nullable().optional(), extraFuelKg: z.number().finite().min(0).max(400_000).optional() }),
+  z.object({ type: z.literal('dispatch.policy'), costIndex: int(0, 100).optional(), extraFuelMin: int(0, 60).optional() }),
 ]);

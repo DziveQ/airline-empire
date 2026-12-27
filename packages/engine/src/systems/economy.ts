@@ -10,7 +10,7 @@ import { MODELS } from '../data/aircraft';
 import { cents } from '../core/money';
 import { chance, gaussian, nextRandom, pick, randInt, randRange } from '../core/rng';
 import { clamp } from '../core/util';
-import { dayOf, HOURS_PER_DAY } from '../core/time';
+import { dayOf, HOURS_PER_DAY, toDate } from '../core/time';
 import { book, newId, pushNews } from './ledger';
 import { referenceFares, distanceBetween } from './demand';
 
@@ -477,7 +477,8 @@ function moreEvents(state: WorldState, relevance: (code: string) => number): voi
     addEvent(state, 'travel_advisory', days, { country, factor }, `Travel advisories issued for ${country}`, `Political unrest prompts governments to warn against travel. Leisure demand to ${country} falls about 45% for roughly ${Math.round(days / 30)} months.`, 'economy');
   }
   // Annual industry awards
-  if (day > 0 && day % 365 === 330) {
+  const today = toDate(state.tick, state.epochDay);
+  if (today.month === 10 && today.day === 27) {
     const ranked = Object.values(state.companies).filter((c) => c.status === 'active' && c.stats.totalPax > 50_000);
     if (ranked.length >= 2) {
       const best = [...ranked].sort((a, b) => b.satisfaction - a.satisfaction || a.id.localeCompare(b.id))[0];

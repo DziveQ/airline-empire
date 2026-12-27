@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useCommand, useView, type ViewData } from '../../api';
 import { money, pct, tone, CATEGORY_LABEL } from '../../format';
-import { Card, PageHeader, Spinner, KV, Tabs, MoneyArea, Field, ConfirmButton, Empty, Kpi, Donut, SectionLabel, C, CHART_COLORS } from '../../ui';
+import { Card, PageHero, HeroStat, Spinner, KV, Tabs, MoneyArea, Field, ConfirmButton, Empty, Kpi, Donut, SectionLabel, C, CHART_COLORS } from '../../ui';
 
 const REVENUE = ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'];
 
@@ -12,7 +12,11 @@ export function Finance() {
   const k = data.kpis;
   return (
     <div className="space-y-2">
-      <PageHeader title="Finance" subtitle={`Credit rating ${data.creditRating} · all figures in USD`} />
+      <PageHero photo="wing_clouds" position="center 40%" kicker="Executive finance office" title="Finance" subtitle={`Credit rating ${data.creditRating} · all figures in USD`}>
+        <HeroStat label="Valuation" value={money(data.valuation)} />
+        <HeroStat label="Net profit · 365 days" value={money(k.netAnnual, { sign: true })} tone={k.netAnnual >= 0 ? 'text-[#5fd394]' : 'text-[#ff8a7e]'} />
+        <HeroStat label="Credit rating" value={data.creditRating} />
+      </PageHero>
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2">
         <Kpi label="Cash" value={money(data.cash)} tone={data.cash < 0 ? 'text-bad' : undefined} trend={data.daily.map((x) => x.cash)} trendColor={C.cash} />
         <Kpi label="Equity" value={money(data.balance.equity)} tone={tone(data.balance.equity)} sub={`Valuation ${money(data.valuation)}`} />

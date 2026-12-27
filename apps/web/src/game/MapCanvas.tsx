@@ -10,7 +10,7 @@ import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import world from 'world-atlas/countries-110m.json';
 import { Plus, Minus, Maximize2 } from 'lucide-react';
-import type { ViewData } from '../api';
+import { useNow, type ViewData } from '../api';
 
 const W = 1000;
 const H = 520;
@@ -38,19 +38,29 @@ export const DEFAULT_LAYERS: MapLayers = { competitorRoutes: true, allAirports: 
 
 /** Map palette (dark operations theme). */
 export const MAP = {
-  ocean: '#0b1d33',
-  land: '#203a5e',
-  border: '#34557d',
-  grid: '#13294a',
-  own: '#3d8bfd',
-  profit: '#34c27a',
-  loss: '#ff6b5e',
+  ocean: '#08090d',
+  land: '#161920',
+  border: '#262a33',
+  grid: '#0f1117',
+  own: '#3f86ff',
+  profit: '#22c58b',
+  loss: '#f0524f',
   active: '#3fd3e3',
-  competitor: '#7d8ea6',
-  planned: '#f2b54b',
-  airport: '#6f839e',
+  competitor: '#8d94a5',
+  planned: '#f5b63f',
+  airport: '#596073',
   base: '#ffffff',
+  hub: '#22c58b',
 };
+
+/** Imperative zoom controls, for toolbars rendered outside the map. */
+export interface MapApi {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  reset: () => void;
+}
+
+const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 export interface MapCanvasProps {
   airports: Airport[];
@@ -72,6 +82,20 @@ export interface MapCanvasProps {
   fitTo?: string[];
   /** Draw competitor routes in their airline's color (single-airline network view). */
   tintCompetitors?: boolean;
+  /** Fill the container and crop the map instead of letterboxing it. */
+  fill?: boolean;
+  /** Extra classes for the outer frame (border, radius). */
+  frameClass?: string;
+  /** Called when an aircraft is clicked. */
+  onSelectFlight?: (id: string | null) => void;
+  selectedFlight?: string | null;
+  /** Hide the built-in zoom buttons (use apiRef from a toolbar instead). */
+  controls?: boolean;
+  apiRef?: { current: MapApi | null };
+  /** Position classes for the legend; it can be collapsed. */
+  legendClass?: string;
+  /** Screen pixels covered by overlay panels on the left and right; fitTo frames the area between them. */
+  fitInset?: [number, number];
 }
 
 const PLANE = 'M 6 0 L 1.4 -0.9 L -0.6 -5 L -1.8 -5 L -0.6 -0.9 L -3.4 -0.8 L -4.6 -2.2 L -5.4 -2.2 L -4.6 0 L -5.4 2.2 L -4.6 2.2 L -3.4 0.8 L -0.6 0.9 L -1.8 5 L -0.6 5 L 1.4 0.9 Z';
@@ -83,31 +107,56 @@ function congestionColor(u: number): string {
   return '#34c27a';
 }
 
-export function MapCanvas({ airports, map, showCompetitors = true, showAllAirports = true, layers, selected, onSelect, selectedRoute, onSelectRoute, highlight = [], height = 'h-[560px]', overlay, legend = true, fitTo, tintCompetitors = false }: MapCanvasProps) {
+/** Smallest airport size class drawn at a zoom level (5 = mega hub). */
+function minSizeAt(k: number): number {
+  return k < 1.6 ? 4 : k < 2.6 ? 3 : k < 4.5 ? 2 : 1;
+}
+
+export function MapCanvas({ airports, map, showCompetitors = true, showAllAirports = true, layers, selected, onSelect, selectedRoute, onSelectRoute, highlight = [], height = 'h-[560px]', overlay, legend = true, fitTo, tintCompetitors = false, fill = false, frameClass = 'rounded-[8px] border border-navy-line', fitInset, onSelectFlight, selectedFlight, controls = true, apiRef, legendClass = 'left-2 bottom-2' }: MapCanvasProps) {
+  const [legendOpen, setLegendOpen] = useState(() => localStorage.getItem('ae.mapLegend') !== '0');
   const L: MapLayers = layers ?? { ...DEFAULT_LAYERS, competitorRoutes: showCompetitors, allAirports: showAllAirports };
   const [t, setT] = useState({ k: 1, x: 0, y: 0 });
-  const fitted = useRef(false);
+  const fitted = useRef('');
   const fitKey = fitTo?.join(',') ?? '';
   useEffect(() => {
-    if (fitted.current || !fitKey) return;
+    if (fitted.current === fitKey || !fitKey) return;
     const pts = fitKey
       .split(',')
       .map((c) => airports.find((a) => a.code === c))
       .map((a) => (a ? projection([a.lon, a.lat]) : null))
       .filter((p): p is [number, number] => !!p);
     if (!pts.length) return;
-    fitted.current = true;
+    fitted.current = fitKey;
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
-    const k = Math.max(1, Math.min(8, W / (Math.max(Math.max(...xs) - Math.min(...xs), 120) + 120), H / (Math.max(Math.max(...ys) - Math.min(...ys), 60) + 90)));
+    // Visible part of the map in SVG units, minus any overlay panels.
+    const rect = svgRef.current?.getBoundingClientRect();
+    const scale = rect && rect.width > 0 ? (fill ? Math.max(rect.width / W, rect.height / H) : Math.min(rect.width / W, rect.height / H)) : 1;
+    const visW = rect && rect.width > 0 ? Math.min(W, rect.width / scale) : W;
+    const visH = rect && rect.height > 0 ? Math.min(H, rect.height / scale) : H;
+    const insetL = (fitInset?.[0] ?? 0) / scale;
+    const insetR = (fitInset?.[1] ?? 0) / scale;
+    const availW = Math.max(80, visW - insetL - insetR);
+    const k = Math.max(1, Math.min(8, availW / (Math.max(Math.max(...xs) - Math.min(...xs), 60) + 60), visH / (Math.max(Math.max(...ys) - Math.min(...ys), 40) + 70)));
     const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
     const cy = (Math.max(...ys) + Math.min(...ys)) / 2;
-    setT(clampT({ k, x: W / 2 - cx * k, y: H / 2 - cy * k }));
+    const viewCx = (W - visW) / 2 + insetL + availW / 2;
+    setT(clamp({ k, x: viewCx - cx * k, y: H / 2 - cy * k }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, airports]);
   const [hover, setHover] = useState<{ kind: 'airport' | 'route'; id: string; x: number; y: number } | null>(null);
   const drag = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
+  // In fill mode part of the map is cropped; let panning reach those edges and the area under overlay panels.
+  const clamp = (v: { k: number; x: number; y: number }) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!fill || !rect || rect.width === 0) return clampT(v);
+    const scale = Math.max(rect.width / W, rect.height / H);
+    const mx = (W - rect.width / scale) / 2 + Math.max(fitInset?.[0] ?? 0, fitInset?.[1] ?? 0) / scale;
+    const my = (H - rect.height / scale) / 2;
+    return clampT(v, mx, my);
+  };
   const byCode = useMemo(() => new Map(airports.map((a) => [a.code, a])), [airports]);
   const pos = useMemo(() => {
     const m = new Map<string, [number, number]>();
@@ -135,6 +184,8 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
     return out;
   }, [map, byCode, L.competitorRoutes]);
 
+  // Aircraft move in real time: position from departure and arrival timestamps.
+  const now = useNow(L.flights && map?.flights.length ? 1000 : 60_000);
   const flights = useMemo(() => {
     if (!map || !L.flights) return [];
     return map.flights
@@ -143,19 +194,20 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
         const a = byCode.get(f.from);
         const b = byCode.get(f.to);
         if (!a || !b) return null;
+        const progress = f.arrAt > f.depAt ? Math.min(1, Math.max(0, (now - f.depAt) / (f.arrAt - f.depAt))) : f.progress;
         const interp = geoInterpolate([a.lon, a.lat], [b.lon, b.lat]);
-        const p = projection(interp(f.progress));
-        const q = projection(interp(Math.min(1, f.progress + 0.01)));
-        const p0 = projection(interp(Math.max(0, f.progress - 0.01)));
+        const p = projection(interp(progress));
+        const q = projection(interp(Math.min(1, progress + 0.01)));
+        const p0 = projection(interp(Math.max(0, progress - 0.01)));
         if (!p || !q || !p0) return null;
         const heading = (Math.atan2(q[1] - p0[1], q[0] - p0[0]) * 180) / Math.PI;
         // Flown part of the track, for own flights.
         const steps = 16;
-        const trail = f.own ? path({ type: 'LineString', coordinates: Array.from({ length: steps + 1 }, (_, i) => interp((i / steps) * f.progress)) }) ?? '' : '';
+        const trail = f.own ? path({ type: 'LineString', coordinates: Array.from({ length: steps + 1 }, (_, i) => interp((i / steps) * progress)) }) ?? '' : '';
         return { id: f.id, x: p[0], y: p[1], heading, color: f.color, own: f.own, trail };
       })
       .filter(Boolean) as { id: string; x: number; y: number; heading: number; color: string; own: boolean; trail: string }[];
-  }, [map, byCode, L.flights, L.competitorRoutes]);
+  }, [map, byCode, L.flights, L.competitorRoutes, now]);
 
   const highlightLines = highlight
     .map(([o, d]) => {
@@ -177,8 +229,8 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
 
   const toSvg = (clientX: number, clientY: number) => {
     const rect = svgRef.current!.getBoundingClientRect();
-    // preserveAspectRatio meet: account for letterboxing.
-    const scale = Math.min(rect.width / W, rect.height / H);
+    // meet letterboxes, slice crops: account for either.
+    const scale = fill ? Math.max(rect.width / W, rect.height / H) : Math.min(rect.width / W, rect.height / H);
     const ox = (rect.width - W * scale) / 2;
     const oy = (rect.height - H * scale) / 2;
     return { x: (clientX - rect.left - ox) / scale, y: (clientY - rect.top - oy) / scale };
@@ -187,7 +239,7 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
   const zoomAt = (px: number, py: number, factor: number) =>
     setT((old) => {
       const k = Math.max(1, Math.min(14, old.k * factor));
-      return clampT({ k, x: px - ((px - old.x) * k) / old.k, y: py - ((py - old.y) * k) / old.k });
+      return clamp({ k, x: px - ((px - old.x) * k) / old.k, y: py - ((py - old.y) * k) / old.k });
     });
 
   const onWheel = (e: React.WheelEvent) => {
@@ -195,7 +247,12 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
     zoomAt(p.x, p.y, e.deltaY < 0 ? 1.2 : 1 / 1.2);
   };
 
+  if (apiRef) apiRef.current = { zoomIn: () => zoomAt(W / 2, H / 2, 1.5), zoomOut: () => zoomAt(W / 2, H / 2, 1 / 1.5), reset: () => setT({ k: 1, x: 0, y: 0 }) };
+
   const r = (base: number) => base / Math.sqrt(t.k);
+  const ownBasePos = [...ownBases].map((c) => pos.get(c)).filter(Boolean) as [number, number][];
+  /** True when a point is within ~18 screen pixels of one of your bases. */
+  const nearOwnBase = (p: [number, number]) => ownBasePos.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) * t.k < 18);
   const hoverAt = (e: React.MouseEvent, kind: 'airport' | 'route', id: string) => {
     const rect = svgRef.current!.getBoundingClientRect();
     setHover({ kind, id, x: e.clientX - rect.left, y: e.clientY - rect.top });
@@ -206,11 +263,11 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
   const hoverAirport = hover?.kind === 'airport' ? byCode.get(hover.id) : undefined;
 
   return (
-    <div className={`relative w-full ${height} overflow-hidden rounded-[8px] border border-navy-line select-none`} style={{ background: MAP.ocean }}>
+    <div className={`relative w-full ${height} overflow-hidden ${frameClass} select-none`} style={{ background: MAP.ocean }}>
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="xMidYMid meet"
+        preserveAspectRatio={fill ? 'xMidYMid slice' : 'xMidYMid meet'}
         className="w-full h-full cursor-grab active:cursor-grabbing"
         onWheel={onWheel}
         onMouseDown={(e) => {
@@ -223,7 +280,7 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
           const dx = p.x - drag.current.x;
           const dy = p.y - drag.current.y;
           if (Math.abs(dx) + Math.abs(dy) > 3) drag.current.moved = true;
-          setT((old) => clampT({ k: old.k, x: drag.current!.tx + dx, y: drag.current!.ty + dy }));
+          setT((old) => clamp({ k: old.k, x: drag.current!.tx + dx, y: drag.current!.ty + dy }));
         }}
         onMouseUp={() => {
           if (drag.current && !drag.current.moved) {
@@ -241,6 +298,7 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
             <path key={c.id} d={c.d} fill={MAP.land} stroke={MAP.border} strokeWidth={0.5 / t.k} />
           ))}
 
+
           {/* Demand: catchment population as soft circles */}
           {L.demand &&
             airports.map((a) => {
@@ -253,13 +311,16 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
           {routeLines
             .filter((l) => !l.r.own)
             .map((l) => (
-              <path key={l.r.id} d={l.d} fill="none" stroke={selectedRoute === l.r.id ? '#c9d6e6' : tintCompetitors ? l.r.color : MAP.competitor} strokeOpacity={selectedRoute === l.r.id || tintCompetitors ? 0.9 : 0.28} strokeWidth={(selectedRoute === l.r.id ? 1.6 : tintCompetitors ? 1.3 : 0.7) / t.k} pointerEvents="none" />
+              <path key={l.r.id} d={l.d} fill="none" stroke={selectedRoute === l.r.id ? '#c9d6e6' : tintCompetitors ? l.r.color : MAP.competitor} strokeOpacity={selectedRoute === l.r.id || tintCompetitors ? 0.9 : 0.13} strokeWidth={(selectedRoute === l.r.id ? 1.6 : tintCompetitors ? 1.3 : 0.6) / t.k} pointerEvents="none" />
             ))}
           {/* Own routes */}
           {routeLines
             .filter((l) => l.r.own)
             .map((l) => (
-              <path key={l.r.id} d={l.d} fill="none" stroke={routeColor(l.r)} strokeOpacity={selectedRoute && selectedRoute !== l.r.id ? 0.45 : 0.95} strokeWidth={(selectedRoute === l.r.id ? 3 : 1.7) / t.k} strokeLinecap="round" pointerEvents="none" />
+              <g key={l.r.id} pointerEvents="none" opacity={selectedRoute && selectedRoute !== l.r.id ? 0.45 : 1}>
+                <path d={l.d} fill="none" stroke={routeColor(l.r)} strokeOpacity={0.16} strokeWidth={(selectedRoute === l.r.id ? 9 : 6) / t.k} strokeLinecap="round" />
+                <path d={l.d} fill="none" stroke={routeColor(l.r)} strokeOpacity={0.95} strokeWidth={(selectedRoute === l.r.id ? 2.6 : 1.5) / t.k} strokeLinecap="round" />
+              </g>
             ))}
           {/* Route hit areas */}
           {onSelectRoute &&
@@ -282,7 +343,10 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
               />
             ))}
           {highlightLines.map((d, i) => (
-            <path key={i} d={d} fill="none" stroke={MAP.planned} strokeWidth={2 / t.k} strokeDasharray={`${5 / t.k} ${4 / t.k}`} />
+            <g key={i}>
+              <path d={d} fill="none" stroke={MAP.planned} strokeOpacity={0.22} strokeWidth={6 / t.k} strokeLinecap="round" />
+              <path d={d} fill="none" stroke={MAP.planned} strokeWidth={2 / t.k} strokeDasharray={`${5 / t.k} ${4 / t.k}`} className="dash-flow" style={{ ['--dash-to' as string]: `${-18 / t.k}` }} />
+            </g>
           ))}
           {/* Flown track of own aircraft */}
           {flights
@@ -298,13 +362,20 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
             const own = ownBases.has(a.code);
             const served = servedOwn.has(a.code);
             const other = otherBases.get(a.code);
-            if (!L.allAirports && !own && !served && !other && selected !== a.code) return null;
+            const important = own || served || !!other || selected === a.code;
+            if (!L.allAirports && !important) return null;
+            // Major airports first; smaller ones appear as you zoom in.
+            if (!important && a.size < minSizeAt(t.k)) return null;
+            // Keep the area around your bases (and their labels) clear.
+            if (!important && nearOwnBase(p)) return null;
             const base = 0.7 + a.size * 0.42;
             const fill = own ? MAP.base : served ? MAP.active : L.congestion ? congestionColor(a.slotUtilization) : other ?? (a.open ? MAP.airport : '#3b4a5e');
             const rad = r(own ? base + 1.8 : served ? base + 0.6 : base) / t.k;
             return (
               <g key={a.code}>
-                {own && <circle cx={p[0]} cy={p[1]} r={rad + 2.2 / t.k} fill="none" stroke={MAP.active} strokeWidth={1.2 / t.k} />}
+                {own && <circle cx={p[0]} cy={p[1]} r={rad + 5 / t.k} fill={MAP.hub} fillOpacity={0.16} pointerEvents="none" />}
+                {own && <circle cx={p[0]} cy={p[1]} r={rad + 2.2 / t.k} fill="none" stroke={MAP.hub} strokeWidth={1.2 / t.k} />}
+                {own && <circle cx={p[0]} cy={p[1]} r={rad + 2.2 / t.k} fill="none" stroke={MAP.hub} strokeWidth={1 / t.k} className="ping-ring" pointerEvents="none" />}
                 {other && !own && <circle cx={p[0]} cy={p[1]} r={rad + 1.4 / t.k} fill="none" stroke={other} strokeWidth={0.9 / t.k} strokeOpacity={0.9} />}
                 <circle
                   cx={p[0]}
@@ -324,23 +395,48 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
                   onMouseMove={(e) => hoverAt(e, 'airport', a.code)}
                   onMouseLeave={() => setHover(null)}
                 />
-                {(own || (served && t.k >= 2.2) || (a.size >= 5 && t.k >= 3.5)) && (
-                  <text x={p[0] + rad + 2 / t.k} y={p[1] - rad - 1 / t.k} fontSize={(own ? 9 : 8) / t.k} fill={own ? '#ffffff' : '#c9d6e6'} fontFamily="IBM Plex Mono, monospace" fontWeight={own ? 600 : 400} pointerEvents="none">
-                    {a.code}
-                  </text>
-                )}
               </g>
             );
           })}
 
           {/* Aircraft */}
-          {flights.map((f) =>
-            f.own ? (
-              <path key={f.id} d={PLANE} transform={`translate(${f.x} ${f.y}) rotate(${f.heading}) scale(${1.5 / t.k})`} fill="#ffffff" stroke={MAP.active} strokeWidth={0.8} pointerEvents="none" style={{ transition: 'transform 900ms linear' }} />
-            ) : (
-              <path key={f.id} d={PLANE} transform={`translate(${f.x} ${f.y}) rotate(${f.heading}) scale(${0.85 / t.k})`} fill={f.color} fillOpacity={0.85} pointerEvents="none" />
-            ),
-          )}
+          {flights.map((f) => {
+            const sel = selectedFlight === f.id;
+            return (
+              <g
+                key={f.id}
+                transform={`translate(${f.x} ${f.y})`}
+                style={{ transition: reducedMotion ? undefined : 'transform 1.2s linear' }}
+                className={onSelectFlight ? 'cursor-pointer' : undefined}
+                pointerEvents={onSelectFlight ? 'all' : 'none'}
+                onMouseDown={(e) => onSelectFlight && e.stopPropagation()}
+                onClick={(e) => {
+                  if (!onSelectFlight) return;
+                  e.stopPropagation();
+                  onSelectFlight(f.id);
+                }}
+              >
+                {onSelectFlight && <circle r={7 / t.k} fill="transparent" />}
+                {(sel || f.own) && <circle r={(sel ? 6 : 4) / t.k} fill={sel ? MAP.planned : MAP.active} fillOpacity={sel ? 0.3 : 0.14} />}
+                <path d={PLANE} transform={`rotate(${f.heading}) scale(${(f.own ? 1.5 : 0.85) / t.k})`} fill={f.own ? '#ffffff' : f.color} fillOpacity={f.own ? 1 : 0.55} stroke={f.own ? MAP.active : 'none'} strokeWidth={0.8} />
+              </g>
+            );
+          })}
+          {/* Labels last, with a dark halo, so dots and aircraft never cover them */}
+          {airports.map((a) => {
+            const p = pos.get(a.code);
+            if (!p) return null;
+            const own = ownBases.has(a.code);
+            const served = servedOwn.has(a.code);
+            if (!(own || (served && t.k >= 1.4) || (a.size >= 5 && t.k >= 3.5 && L.allAirports))) return null;
+            const base = 0.7 + a.size * 0.42;
+            const rad = r(own ? base + 1.8 : served ? base + 0.6 : base) / t.k;
+            return (
+              <text key={`l${a.code}`} x={p[0] + rad + 3 / t.k} y={p[1] - rad - 1.5 / t.k} fontSize={(own ? 10 : 8.5) / t.k} fill={own ? '#ffffff' : '#c8cdd8'} stroke="#08090d" strokeWidth={3 / t.k} strokeLinejoin="round" paintOrder="stroke" fontFamily="IBM Plex Mono, monospace" fontWeight={own ? 600 : 500} pointerEvents="none">
+                {a.code}
+              </text>
+            );
+          })}
         </g>
       </svg>
 
@@ -367,7 +463,7 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
         </div>
       )}
 
-      <div className="absolute right-2 top-2 flex flex-col rounded-[6px] overflow-hidden border border-navy-line bg-navy/90">
+      {controls && <div className="absolute right-2 top-2 flex flex-col rounded-[6px] overflow-hidden border border-navy-line bg-navy/90">
         <button className="grid place-items-center h-[28px] w-[28px] text-navy-text hover:bg-white/10 hover:text-white cursor-pointer" onClick={() => zoomAt(W / 2, H / 2, 1.5)} aria-label="Zoom in">
           <Plus size={14} />
         </button>
@@ -377,10 +473,18 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
         <button className="grid place-items-center h-[28px] w-[28px] text-navy-text hover:bg-white/10 hover:text-white cursor-pointer border-t border-navy-line" onClick={() => setT({ k: 1, x: 0, y: 0 })} aria-label="Reset view">
           <Maximize2 size={12} />
         </button>
-      </div>
+      </div>}
 
-      {legend && (
-        <div className="absolute left-2 bottom-2 rounded-[6px] border border-navy-line bg-navy/90 px-2.5 py-1.5 text-[11px] text-navy-text space-y-0.5">
+      {legend && !legendOpen && (
+        <button className={`absolute ${legendClass} rounded-[8px] border border-line bg-[rgb(18_20_27/0.88)] px-2.5 h-[28px] text-[11px] text-ink-2 hover:text-white cursor-pointer backdrop-blur-md`} onClick={() => { setLegendOpen(true); localStorage.setItem('ae.mapLegend', '1'); }}>
+          Show legend
+        </button>
+      )}
+      {legend && legendOpen && (
+        <div className={`absolute ${legendClass} rounded-[10px] border border-line bg-[rgb(18_20_27/0.88)] backdrop-blur-md px-2.5 py-1.5 text-[11px] text-ink-2 space-y-0.5`}>
+          <button className="mb-0.5 flex w-full items-center justify-between gap-3 text-[9.5px] font-semibold uppercase tracking-[0.09em] text-ink-4 hover:text-white cursor-pointer" onClick={() => { setLegendOpen(false); localStorage.setItem('ae.mapLegend', '0'); }} aria-label="Hide legend">
+            Legend <Minus size={11} />
+          </button>
           {[
             ['line', MAP.profit, 'Profitable route'],
             ['line', MAP.loss, 'Loss-making route'],
@@ -409,8 +513,8 @@ export function MapCanvas({ airports, map, showCompetitors = true, showAllAirpor
   );
 }
 
-function clampT(t: { k: number; x: number; y: number }) {
-  const minX = W - W * t.k;
-  const minY = H - H * t.k;
-  return { k: t.k, x: Math.min(0, Math.max(minX, t.x)), y: Math.min(0, Math.max(minY, t.y)) };
+function clampT(t: { k: number; x: number; y: number }, mx = 0, my = 0) {
+  const minX = W - W * t.k - mx;
+  const minY = H - H * t.k - my;
+  return { k: t.k, x: Math.min(mx, Math.max(minX, t.x)), y: Math.min(my, Math.max(minY, t.y)) };
 }

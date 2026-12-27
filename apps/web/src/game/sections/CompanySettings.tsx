@@ -4,6 +4,7 @@ import { Save } from 'lucide-react';
 import { api, useCommand, useGame, useGameState } from '../../api';
 import { Card, PageHeader, Spinner, Field, KV, ConfirmButton } from '../../ui';
 import { toast } from '../../toast';
+import { PHOTOS, Photo } from '../../art/Photo';
 
 const POSITIONINGS = [
   ['ultra_low_cost', 'Ultra low-cost', 'Lowest fares, dense cabins, ancillary revenue, budget travellers.'],
@@ -101,9 +102,25 @@ export function CompanySettings() {
               </ConfirmButton>
             )}
           </div>
-          <p className="text-[11px] text-ink-4 mt-2">The game saves automatically every minute and when paused. Single-player worlds pause themselves when you close the browser.</p>
+          <p className="text-[11px] text-ink-4 mt-2">The world runs in real time and never stops, even when the game is closed. The server saves it every minute.</p>
         </Card>
       </div>
+      <Card title="Photo credits" actions={<span className="text-xs text-ink-3">Wikimedia Commons · representative photos</span>}>
+        <p className="text-xs text-ink-3 mb-2">Photographs show aircraft types and kinds of places. They are not your aircraft or the specific airport. Each is used under the licence shown; follow a link for full details.</p>
+        <div className="grid gap-1.5 md:grid-cols-2 xl:grid-cols-3">
+          {Object.entries(PHOTOS).map(([k, p]) => (
+            <a key={k} href={p.page} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-[6px] border border-line-2 p-1 hover:bg-hover">
+              <Photo k={k} small credit={false} className="h-[40px] w-[60px] shrink-0 rounded-[4px]" />
+              <span className="min-w-0 text-xs leading-tight">
+                <span className="block truncate text-ink-2">{p.caption}</span>
+                <span className="block truncate text-ink-4">
+                  {p.artist} · {p.license}
+                </span>
+              </span>
+            </a>
+          ))}
+        </div>
+      </Card>
     </div>
   );
 }

@@ -33,12 +33,12 @@ airline-empire/
 4. **Players are separate from companies.** `User` owns `Company` rows; a world holds any number of human and AI companies. Nothing assumes a single human.
 5. **Deterministic.** All randomness comes from a seeded PRNG stored inside the world state. Same snapshot + same command sequence = same result.
 6. **Money is integer cents.** All balances, prices and ledger entries are integers in minor units (`Cents`). Formulas may use floats internally but every amount is rounded to whole cents before it touches a balance (`money.ts`). JS integers are exact up to 9e15 cents ($90 trillion).
-7. **Clock independent of rendering.** The server advances game time in fixed ticks (1 tick = 1 game hour). The browser only displays it. Closing the browser auto-pauses a single-player world and saves it.
+7. **Real time, independent of rendering.** Game time is real UTC time (1 game second = 1 real second) and never stops. The engine keeps an event queue of timestamped events and `advanceTo(now)` processes them in order; the hourly step is one of them (1 tick = 1 UTC hour). The server advances loaded worlds every second and catches up any other world when it is loaded, so a world closed for eight hours ends in the same state as one left open.
 
 ## 3. Persistence model
 
 The simulation state is one aggregate (`WorldState`), serialized as gzip JSON into `WorldSnapshot`.
-Snapshots are written once per game day while running, after every accepted command (debounced), and on pause/shutdown.
+Snapshots are written every 60 s while a world has changes, and on shutdown.
 Each snapshot write is one DB transaction that also:
 
 - upserts the `Company` mirror rows (cash, valuation, fleet size... for leaderboards and account pages),
@@ -68,8 +68,10 @@ For multiplayer, the same runtime runs on a server process per world; companies 
 WorldRuntime (server)          setInterval -> engine.advance(state, n ticks)
   |                            commands    -> engine.executeCommand(state, companyId, cmd)
   v
-engine.advance()
-  every hour  : execute flights departing this hour (ops outcome, revenue, costs, wear)
+engine.advanceTo(nowMs)          processes state.queue (binary heap ordered by at, seq)
+  flight events (UTC minute): plan -> release -> board -> offblock -> taxi -> airborne
+                -> landed -> onblock (revenue, costs, wear booked) -> done (turnaround over)
+  every hour  : hourly step (queue event that reschedules itself)
   every day   : economy step, events, demand+bookings for tomorrow's flights, workforce
                 (fatigue/morale/training/hiring pipeline), maintenance, research, skills,
                 upgrades, reputation, daily fixed costs, overdraft, bankruptcy check,
@@ -95,6 +97,17 @@ Engine modules map to the requested managers:
 | ResearchManager, TechnologyManager | `systems/progression.ts` |
 | AIManager | `systems/ai.ts` |
 | AirlineManager | `commands.ts` + `systems/company.ts` |
+
+### Flight dispatch (v0.6 phase 2)
+
+`systems/dispatch.ts` `planFlight` builds a release for one flight without using the RNG:
+- Cruise level: optimum by sector length, capped by the type's ceiling, then the semicircular rule (eastbound odd, westbound even thousands). Off-optimum levels cost fuel (`levelPenaltyBelow/Above`).
+- Winds: jet-stream model by latitude, level and season; ground speed = TAS + component.
+- Fuel: taxi + trip + contingency (max of 5% trip and 5 min hold) + alternate (nearest adequate airport within 700 km with usable weather) + final reserve (30 min hold; 120 min cruise when no alternate) + extra (policy, weather, manual). Trip burn rises with weight (`weightSensitivity`).
+- Weights: OEW + passengers (84 kg) + bags (15 kg, 0.6 or 1.0 per passenger) + cargo = ZFW; TOW = ZFW + block - taxi; LW = TOW - trip. Limits: MZFW, runway-limited TOW (MTOW x sqrt(runway / required), required runway +1%/degree C above 15 C), runway-limited LW, tank capacity. Payload is offloaded (extra fuel, cargo, then Y, J, F) by binary search until legal; nothing legal means blocked.
+- ETOPS: largest over-water gap to an adequate airport (1-degree land mask), flown at 75% of cruise speed; twins need approval beyond 60 min, and both the type's approval and the operator's long-haul capability must cover it.
+
+Scheduled block = cruise time + airport taxi times (average of both directions) + 12 min airborne allowance + 5 min schedule buffer. Taxi times grow 30% with full congestion. Turnaround tasks are shares of `turnaroundMinutes`; a late inbound aircraft turns in down to 80% of it. Primary delays use IATA codes (81 ATC, 71 departure weather, 89 congestion, 72 destination weather); late aircraft give code 93.
 
 All gameplay bonuses flow through one **modifier** table per company (`systems/modifiers.ts`).
 Skills, research, upgrades, hub facilities, key staff and workforce quality all contribute numbers such as `fuelEfficiency` or `turnaroundReduction`; formulas read only the combined value. This keeps every bonus measurable and testable.

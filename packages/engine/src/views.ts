@@ -1,6 +1,8 @@
 /**
  * Read models for the UI. Pure functions of the world state; money in cents.
  */
+import { TIMING, levelHours } from './data/timing';
+import { airportTimeZone } from './data/timezones';
 import { CARGO_KINDS, cargoKindBlocker } from './systems/economy';
 import type { Company, WorldState, CabinClass, Route, FlightInstance, LedgerCategory, FeedbackCause } from './types';
 import { REVENUE_CATEGORIES } from './types';
@@ -8,15 +10,18 @@ import { AIRPORTS, AIRPORT_LIST } from './data/airports';
 import { COUNTRIES, REGIONS } from './data/countries';
 import { MODELS, AIRCRAFT_MODELS, totalSeats } from './data/aircraft';
 import { TECHS, SKILLS, UPGRADES, FACILITIES, CAPABILITY_LABELS, facilityCost, skillCost, type FacilityId } from './data/progression';
-import { dayOf, hourOf, formatDate, toDate, MINUTES_PER_WEEK, monthLabel } from './core/time';
+import { dayOf, hourOf, formatDate, toDate, MINUTES_PER_WEEK, monthLabel , tickToMs } from './core/time';
 import { cents } from './core/money';
 import { getModifiers, getCapabilities } from './systems/modifiers';
 import { balanceSheet, valuation, loanOffer, trailing, operatingProfitOf } from './systems/finance';
 import { requirements, CATEGORIES, CATEGORY_INFO, annualSalary, TRAINING_COST_PER_HEAD_DAY, EXEC_ROLES } from './systems/workforce';
-import { ACHIEVEMENTS, xpForLevel, maxBases, researchPointsPerDay, researchSlots, skillSlots } from './systems/progression';
-import { aircraftAge, marketValue, newPrice, leaseQuote, deliveryDays, cCheckDue, marketValueFor } from './systems/fleet';
-import { rotationTiming, weeklyBusyMinutes, weeklyCapMinutes, weeklyBlockHours, gateCapacityPerDay, baseDeparturesByDay, slotUtilization } from './systems/schedule';
-import { breakdownProbability } from './systems/flights';
+import { ACHIEVEMENTS, xpForLevel, maxBases, researchPointsPerHour, researchSlots, skillSlots } from './systems/progression';
+import { aircraftAge, marketValue, newPrice, leaseQuote, deliveryHours, lessorDeliveryHours, cCheckDue, marketValueFor } from './systems/fleet';
+import { turnaroundMinutes, rotationTiming, weeklyBusyMinutes, weeklyCapMinutes, weeklyBlockHours, gateCapacityPerDay, baseDeparturesByDay, slotUtilization } from './systems/schedule';
+import { breakdownProbability, flightCosts, turnaroundPlan } from './systems/flights';
+import { GameError } from './core/util';
+import { planFlight } from './systems/dispatch';
+import { PERFORMANCE, DISPATCH, FLIGHT_TIMING } from './data/performance';
 import { baseOpenCost, routeOpenCost, POSITIONING_LABEL, STARTING_PACKAGES } from './systems/company';
 import { referenceFares, pairBase, dayDemand, SEGMENTS } from './systems/demand';
 import { marketOfferings } from './systems/estimate';
@@ -30,8 +35,8 @@ function co(state: WorldState, cid: string): Company {
 }
 
 export function clock(state: WorldState) {
-  const d = toDate(state.tick, state.startYear);
-  return { tick: state.tick, label: formatDate(state.tick, state.startYear), ...d };
+  const d = toDate(state.tick, state.epochDay);
+  return { tick: state.tick, now: state.now, label: formatDate(state.tick, state.epochDay), ...d };
 }
 
 function sumDays(c: Company, days: number) {
@@ -132,7 +137,7 @@ export function dashboard(state: WorldState, cid: string) {
   const notifications = state.news.filter((n) => n.companyId === c.id && (n.private || n.category === 'warning')).slice(-8).reverse();
   const history = c.history.slice(-120).map((h) => ({
     day: h.day,
-    label: formatDate(h.day * 24, state.startYear, false),
+    label: formatDate(h.day * 24, state.epochDay, false),
     revenue: h.revenue,
     expenses: h.expenses,
     profit: h.revenue - h.expenses,
@@ -141,7 +146,7 @@ export function dashboard(state: WorldState, cid: string) {
     valuation: h.valuation,
     cash: h.cash,
   }));
-  const share = state.marketHistory.slice(-52).map((m) => ({ day: m.day, label: formatDate(m.day * 24, state.startYear, false), share: (m.shares[c.id] ?? 0) * 100 }));
+  const share = state.marketHistory.slice(-52).map((m) => ({ day: m.day, label: formatDate(m.day * 24, state.epochDay, false), share: (m.shares[c.id] ?? 0) * 100 }));
   const research = c.research.active.map((a) => ({ id: a.techId, name: TECHS.find((t) => t.id === a.techId)!.name, progress: a.progress / TECHS.find((t) => t.id === a.techId)!.rp }));
   const warnings: string[] = [];
   const req = requirements(state, c);
@@ -179,11 +184,11 @@ export function dashboard(state: WorldState, cid: string) {
     day,
     alerts: companyAlerts(state, c),
     ops: opsSummary(state, c),
-    newsFeed: state.news.filter((n) => !n.private || n.companyId === c.id).slice(-10).reverse().map((n) => ({ ...n, date: formatDate(n.tick, state.startYear), own: n.companyId === c.id })),
+    newsFeed: state.news.filter((n) => !n.private || n.companyId === c.id).slice(-10).reverse().map((n) => ({ ...n, date: formatDate(n.tick, state.epochDay), own: n.companyId === c.id })),
     destinations: new Set(routes.flatMap((r) => [r.origin, r.destination])).size,
     hqCity: AIRPORTS[Object.keys(c.bases)[0]]?.city ?? '',
     market: marketPosition(state, c),
-    lfHistory: c.history.slice(-120).map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), loadFactor: h.ask > 0 ? (h.rpk / h.ask) * 100 : 0, fleet: h.fleet, pax: h.pax })),
+    lfHistory: c.history.slice(-120).map((h) => ({ label: formatDate(h.day * 24, state.epochDay, false), loadFactor: h.ask > 0 ? (h.rpk / h.ask) * 100 : 0, fleet: h.fleet, pax: h.pax })),
     expenses30: expenseBreakdown(c, 30),
   };
 }
@@ -220,10 +225,28 @@ function flightNumber(code: string, f: FlightInstance): string {
   return `${code} ${100 + (h % 900)}`;
 }
 
+const utcHHMM = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+
+/** Estimated (or actual) times of a flight's movement phases, UTC ms. */
+export function flightTimes(f: FlightInstance) {
+  const MIN = 60_000;
+  const ops = f.ops ?? { taxiOutMin: 12, airMin: Math.max(10, f.blockMin - 20), taxiInMin: 8, burnKg: 0 };
+  const offblock = f.times.offblock ?? Math.max(f.std, f.readyAt ?? f.std);
+  const airborne = f.times.airborne ?? offblock + (FLIGHT_TIMING.pushbackMin + ops.taxiOutMin) * MIN;
+  const landed = f.times.landed ?? airborne + ops.airMin * MIN;
+  const onblock = f.times.onblock ?? landed + ops.taxiInMin * MIN;
+  return { offblock, airborne, landed, onblock };
+}
+
+const PHASE_LABEL: Record<string, string> = {
+  scheduled: 'Scheduled', planned: 'Planned', released: 'Released', boarding: 'Boarding', offblock: 'Off-block', taxi: 'Taxi',
+  airborne: 'Airborne', landed: 'Landed', onblock: 'On-block', turnaround: 'Turnaround', completed: 'Completed', cancelled: 'Cancelled',
+};
+
 function flightRow(state: WorldState, c: Company, f: FlightInstance) {
   const a = state.aircraft[f.aircraftId];
-  const dep = hourOf(f.depTick) * 60;
-  const dur = Math.max(1, f.arrTick - f.depTick);
+  const t = flightTimes(f);
+  const progress = f.phase === 'airborne' ? Math.min(1, Math.max(0, (state.now - t.airborne) / Math.max(1, t.landed - t.airborne))) : f.phase === 'landed' || f.phase === 'onblock' || f.phase === 'turnaround' || f.phase === 'completed' ? 1 : 0;
   return {
     id: f.id,
     flightNo: flightNumber(c.code, f),
@@ -235,10 +258,18 @@ function flightRow(state: WorldState, c: Company, f: FlightInstance) {
     to: f.to,
     fromCity: AIRPORTS[f.from]?.city ?? f.from,
     toCity: AIRPORTS[f.to]?.city ?? f.to,
-    std: hhmm(dep),
-    etd: hhmm(dep + f.delayMin),
-    sta: hhmm(dep + f.blockMin),
-    eta: hhmm(dep + f.blockMin + f.delayMin),
+    std: utcHHMM(f.std),
+    etd: utcHHMM(t.offblock),
+    sta: utcHHMM(f.sta),
+    eta: utcHHMM(t.onblock),
+    stdAt: f.std,
+    etdAt: t.offblock,
+    staAt: f.sta,
+    etaAt: t.onblock,
+    phase: f.phase,
+    phaseLabel: f.waitingAircraft ? 'Waiting for aircraft' : PHASE_LABEL[f.phase] ?? f.phase,
+    waitingAircraft: !!f.waitingAircraft,
+    cancelReason: f.cancelReason ?? null,
     depTick: f.depTick,
     arrTick: f.arrTick,
     status: f.status,
@@ -247,7 +278,8 @@ function flightRow(state: WorldState, c: Company, f: FlightInstance) {
     pax: f.pax.F + f.pax.J + f.pax.Y,
     cargoKg: f.cargoKg,
     distanceKm: f.distanceKm,
-    progress: f.status === 'airborne' ? Math.min(1, (state.tick - f.depTick + 0.5) / dur) : f.status === 'landed' ? 1 : 0,
+    progress,
+    offloaded: f.offload ? f.offload.pax : 0,
   };
 }
 
@@ -271,8 +303,8 @@ function opsSummary(state: WorldState, c: Company) {
       delayed: mine.filter((f) => f.delayMin > 0 && f.status !== 'cancelled').length,
       cancelled: mine.filter((f) => f.status === 'cancelled').length,
     },
-    departures: rows.filter((f) => f.status === 'scheduled' || f.status === 'delayed').sort((a, b) => a.depTick - b.depTick).slice(0, 8),
-    arrivals: rows.filter((f) => f.status === 'airborne').sort((a, b) => a.arrTick - b.arrTick).slice(0, 8),
+    departures: rows.filter((f) => f.status === 'scheduled' || f.status === 'delayed').sort((a, b) => a.etdAt - b.etdAt).slice(0, 8),
+    arrivals: rows.filter((f) => f.status === 'airborne').sort((a, b) => a.etaAt - b.etaAt).slice(0, 8),
   };
 }
 
@@ -281,7 +313,7 @@ export function operations(state: WorldState, cid: string) {
   const rows = state.flightsToday
     .filter((f) => f.companyId === c.id)
     .map((f) => flightRow(state, c, f))
-    .sort((a, b) => a.depTick - b.depTick || a.flightNo.localeCompare(b.flightNo));
+    .sort((a, b) => a.stdAt - b.stdAt || a.flightNo.localeCompare(b.flightNo));
   const s = c.stats;
   return {
     clock: clock(state),
@@ -291,6 +323,7 @@ export function operations(state: WorldState, cid: string) {
     todayDelayed: c.todayStats.delayed,
     todayCancelled: c.todayStats.cancelled,
     bases: Object.keys(c.bases),
+    dispatchPolicy: c.dispatch ?? { costIndex: DISPATCH.defaultCostIndex, extraFuelMin: 0 },
   };
 }
 
@@ -298,13 +331,14 @@ export function operations(state: WorldState, cid: string) {
 
 function aircraftLocations(state: WorldState, cid: string) {
   const loc = new Map<string, { state: 'air' | 'ground'; at: string; from?: string; to?: string; progress?: number }>();
-  const flights = [...state.flightsToday].filter((f) => f.companyId === cid).sort((a, b) => a.depTick - b.depTick);
-  for (const f of flights) {
-    if (f.status === 'airborne') {
-      const dur = Math.max(1, f.arrTick - f.depTick);
-      loc.set(f.aircraftId, { state: 'air', at: f.to, from: f.from, to: f.to, progress: Math.min(1, (state.tick - f.depTick + 0.5) / dur) });
-    } else if (f.status === 'landed' && loc.get(f.aircraftId)?.state !== 'air') loc.set(f.aircraftId, { state: 'ground', at: f.to });
-    else if (!loc.has(f.aircraftId)) loc.set(f.aircraftId, { state: 'ground', at: f.from });
+  const byId = new Map(state.flightsToday.map((f) => [f.id, f]));
+  for (const a of Object.values(state.aircraft)) {
+    if (a.companyId !== cid) continue;
+    const f = a.inFlight ? byId.get(a.inFlight) : undefined;
+    if (f) {
+      const t = flightTimes(f);
+      loc.set(a.id, { state: 'air', at: f.to, from: f.from, to: f.to, progress: Math.min(1, Math.max(0, (state.now - t.airborne) / Math.max(1, t.landed - t.airborne))) });
+    } else loc.set(a.id, { state: 'ground', at: a.loc ?? a.base });
   }
   return loc;
 }
@@ -328,7 +362,7 @@ export function fleet(state: WorldState, cid: string) {
         category: m.category,
         age: aircraftAge(state, a),
         status: a.status,
-        statusUntil: a.status !== 'active' ? formatDate(a.statusUntilTick, state.startYear) : null,
+        statusUntil: a.status !== 'active' ? formatDate(a.statusUntilTick, state.epochDay) : null,
         base: a.base,
         ownership: a.ownership,
         leaseType: a.lease?.type ?? null,
@@ -381,9 +415,9 @@ export function aircraftDetail(state: WorldState, cid: string, id: string) {
     flightHours: a.flightHours,
     cycles: a.cycles,
     hoursSinceA: a.hoursSinceA,
-    lastCDay: formatDate(a.lastCDay * 24, state.startYear, false),
+    lastCDay: formatDate(a.lastCDay * 24, state.epochDay, false),
     breakdownRisk: breakdownProbability(state, c, a),
-    lease: a.lease ? { ...a.lease, endDate: formatDate(a.lease.endDay * 24, state.startYear, false) } : null,
+    lease: a.lease ? { ...a.lease, endDate: formatDate(a.lease.endDay * 24, state.epochDay, false) } : null,
     loan: loan ? { outstanding: loan.outstanding, monthly: loan.monthlyPayment } : null,
     rotationsDetail: rotations,
     weeklyBlockHours: weeklyBlockHours(state, c, a),
@@ -456,7 +490,7 @@ export function routeDetail(state: WorldState, cid: string, id: string) {
     segments: SEGMENTS.map((s) => ({ id: s.id, label: s.label, cls: s.cls as CabinClass, daily: segOut[s.id] + segIn[s.id] })),
     cargoDailyKg: pairBase(r.origin, r.destination).cargoKg + pairBase(r.destination, r.origin).cargoKg,
     competitors: competitors.map((x) => ({ ...x, isYou: x.companyId === c.id })),
-    history: r.history.map((h) => ({ ...h, label: formatDate(h.day * 24, state.startYear, false), loadFactor: h.seats > 0 ? h.pax / h.seats : 0, profit: h.revenue - h.cost })),
+    history: r.history.map((h) => ({ ...h, label: formatDate(h.day * 24, state.epochDay, false), loadFactor: h.seats > 0 ? h.pax / h.seats : 0, profit: h.revenue - h.cost })),
     assigned,
     costs30: (() => {
       const h = r.history.slice(-30);
@@ -490,6 +524,7 @@ export function airports(state: WorldState, cid: string) {
       country: a.country,
       countryName: COUNTRIES[a.country].name,
       region: a.region,
+      tz: airportTimeZone(a.code, a.country),
       lat: a.lat,
       lon: a.lon,
       size: a.size,
@@ -565,8 +600,8 @@ export function mapData(state: WorldState, cid: string) {
   const flights = state.flightsToday
     .filter((f) => f.status === 'airborne')
     .map((f) => {
-      const dur = Math.max(1, f.arrTick - f.depTick);
-      return { id: f.id, routeId: f.routeId, own: f.companyId === cid, color: state.companies[f.companyId]?.color ?? '#888', from: f.from, to: f.to, progress: Math.min(1, (state.tick - f.depTick + 0.5) / dur) };
+      const t = flightTimes(f);
+      return { id: f.id, routeId: f.routeId, own: f.companyId === cid, color: state.companies[f.companyId]?.color ?? '#888', from: f.from, to: f.to, phase: f.phase, progress: Math.min(1, Math.max(0, (state.now - t.airborne) / Math.max(1, t.landed - t.airborne))), depAt: t.airborne, arrAt: t.landed };
     });
   const bases = Object.values(state.companies).filter((c) => c.status === 'active').flatMap((c) => Object.values(c.bases).map((b) => ({ airport: b.airport, companyId: c.id, color: c.color, isHub: b.isHub, own: c.id === cid })));
   return { routes: routesOut, flights, bases };
@@ -594,7 +629,7 @@ export function hubs(state: WorldState, cid: string) {
         facilities: (Object.keys(FACILITIES) as FacilityId[]).map((f) => {
           const lvl = b.facilities[f];
           const next = lvl < FACILITIES[f].maxLevel ? facilityCost(f, lvl + 1, ap.size) : null;
-          return { id: f, name: FACILITIES[f].name, description: FACILITIES[f].description, level: lvl, maxLevel: b.isHub ? FACILITIES[f].maxLevel : Math.min(2, FACILITIES[f].maxLevel), nextCost: next ? cents(next.cost * state.economy.inflationIndex) : null, nextDays: next?.days ?? null, upkeepK: lvl > 0 ? facilityCost(f, lvl, ap.size).upkeepK : 0, building: b.construction.find((x) => x.facility === f) ? formatDate(b.construction.find((x) => x.facility === f)!.doneDay * 24, state.startYear, false) : null };
+          return { id: f, name: FACILITIES[f].name, description: FACILITIES[f].description, level: lvl, maxLevel: b.isHub ? FACILITIES[f].maxLevel : Math.min(2, FACILITIES[f].maxLevel), nextCost: next ? cents(next.cost * state.economy.inflationIndex) : null, nextHours: next?.hours ?? null, upkeepK: lvl > 0 ? facilityCost(f, lvl, ap.size).upkeepK : 0, building: b.construction.find((x) => x.facility === f) ? formatDate(b.construction.find((x) => x.facility === f)!.doneTick, state.epochDay) : null };
         }),
         gateCapacity: gateCapacityPerDay(state, c, b.airport),
         departuresPeak: Math.max(...deps),
@@ -614,13 +649,14 @@ export function employees(state: WorldState, cid: string) {
   const c = co(state, cid);
   const req = requirements(state, c);
   return {
-    labor: c.labor ? { pct: c.labor.pct, deadline: formatDate(c.labor.deadlineTick, state.startYear), daysLeft: Math.max(0, Math.ceil((c.labor.deadlineTick - state.tick) / 24)) } : null,
-    strikeUntil: c.strikeUntilTick > state.tick ? formatDate(c.strikeUntilTick, state.startYear) : null,
+    labor: c.labor ? { pct: c.labor.pct, deadline: formatDate(c.labor.deadlineTick, state.epochDay), daysLeft: Math.max(0, Math.ceil((c.labor.deadlineTick - state.tick) / 24)) } : null,
+    strikeUntil: c.strikeUntilTick > state.tick ? formatDate(c.strikeUntilTick, state.epochDay) : null,
     categories: CATEGORIES.map((k) => {
       const w = c.workforce[k];
       return {
         id: k,
         label: CATEGORY_INFO[k].label,
+        hireDays: TIMING.hireDays[k],
         headcount: w.headcount,
         required: req[k],
         pipeline: w.pipeline.reduce((s, p) => s + p.count, 0),
@@ -633,11 +669,10 @@ export function employees(state: WorldState, cid: string) {
         annualSalary: annualSalary(state, c, k),
         trainingCostDay: cents(TRAINING_COST_PER_HEAD_DAY[w.trainingLevel] * state.economy.inflationIndex * 100),
         hireFee: cents(CATEGORY_INFO[k].hireFee * state.economy.inflationIndex * 100),
-        hireDays: CATEGORY_INFO[k].hireDays,
         promotions: (w.promotions ?? []).reduce((s, p) => s + p.count, 0),
       };
     }),
-    executives: c.executives.map((e) => ({ ...e, title: EXEC_ROLES[e.role], contractEnd: formatDate(e.contractEndDay * 24, state.startYear, false) })),
+    executives: c.executives.map((e) => ({ ...e, title: EXEC_ROLES[e.role], contractEnd: formatDate(e.contractEndDay * 24, state.epochDay, false) })),
     candidates: state.staffMarket.map((s) => ({ ...s, title: EXEC_ROLES[s.role] })),
     ops: c.ops,
     bases: Object.keys(c.bases),
@@ -655,16 +690,16 @@ export function finance(state: WorldState, cid: string) {
   const offer = loanOffer(state, c);
   const leases = Object.values(state.aircraft)
     .filter((a) => a.companyId === c.id && a.lease)
-    .map((a) => ({ aircraftId: a.id, registration: a.registration, model: MODELS[a.modelId].name, type: a.lease!.type, monthly: a.lease!.monthlyPayment, deposit: a.lease!.deposit, endDate: formatDate(a.lease!.endDay * 24, state.startYear, false), monthsLeft: Math.max(0, Math.ceil((a.lease!.endDay - dayOf(state.tick)) / 30.4)) }));
+    .map((a) => ({ aircraftId: a.id, registration: a.registration, model: MODELS[a.modelId].name, type: a.lease!.type, monthly: a.lease!.monthlyPayment, deposit: a.lease!.deposit, endDate: formatDate(a.lease!.endDay * 24, state.epochDay, false), monthsLeft: Math.max(0, Math.ceil((a.lease!.endDay - dayOf(state.tick)) / 30.4)) }));
   return {
     cash: c.cash,
     valuation: valuation(state, c),
     balance: bs,
     creditRating: c.creditRating,
     loanOffer: offer,
-    loans: Object.values(state.loans).filter((l) => l.companyId === c.id).map((l) => ({ ...l, startDate: formatDate(l.startDay * 24, state.startYear, false), remainingMonths: l.termMonths - l.monthsPaid })),
+    loans: Object.values(state.loans).filter((l) => l.companyId === c.id).map((l) => ({ ...l, startDate: formatDate(l.startDay * 24, state.epochDay, false), remainingMonths: l.termMonths - l.monthsPaid })),
     leases,
-    months: c.months.slice(-24).map((m) => ({ ...m, label: monthLabel(m.month, state.startYear) })),
+    months: c.months.slice(-24).map((m) => ({ ...m, label: monthLabel(m.month) })),
     currentMonth: { byCategory: c.monthAcc, revenue: Object.entries(c.monthAcc).filter(([k]) => ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'].includes(k)).reduce((s, [, v]) => s + (v ?? 0), 0) },
     kpis: {
       revenue30: t30.revenue,
@@ -680,7 +715,7 @@ export function finance(state: WorldState, cid: string) {
       taxLossCarry: c.taxLossCarry,
     },
     budgets: { marketingPerDay: c.marketingPerDay, researchPerDay: c.research.budgetPerDay, maintenancePolicy: c.maintenancePolicy },
-    daily: c.history.slice(-90).map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), revenue: h.revenue, expenses: h.expenses, profit: h.revenue - h.expenses, operating: operatingProfitOf(h.byCategory), cash: h.cash })),
+    daily: c.history.slice(-90).map((h) => ({ label: formatDate(h.day * 24, state.epochDay, false), revenue: h.revenue, expenses: h.expenses, profit: h.revenue - h.expenses, operating: operatingProfitOf(h.byCategory), cash: h.cash })),
     negativeCashDays: c.negativeCashDays,
   };
 }
@@ -697,7 +732,7 @@ export function progression(state: WorldState, cid: string) {
     xpNext: xpForLevel(c.level),
     skillPoints: c.skillPoints,
     researchBudget: c.research.budgetPerDay,
-    rpPerDay: researchPointsPerDay(state, c),
+    rpPerHour: researchPointsPerHour(state, c),
     researchSlots: researchSlots(c),
     skillSlots: skillSlots(c),
     techs: TECHS.map((t) => {
@@ -708,17 +743,17 @@ export function progression(state: WorldState, cid: string) {
       const cur = c.skills[s.id];
       const level = cur?.level ?? 0;
       const next = level < s.maxLevel ? skillCost(s, level + 1) : null;
-      return { ...s, level, pending: cur?.pendingLevel ?? null, trainingUntil: cur?.trainingUntilDay ? formatDate(cur.trainingUntilDay * 24, state.startYear, false) : null, nextPoints: next?.points ?? null, nextCost: next ? cents(next.costK * 1e5 * state.economy.inflationIndex) : null, nextDays: next?.days ?? null, available: s.requires.every((r) => (c.skills[r.id]?.level ?? 0) >= r.level) };
+      return { ...s, level, pending: cur?.pendingLevel ?? null, trainingUntil: cur?.trainingUntilTick ? formatDate(cur.trainingUntilTick, state.epochDay) : null, nextPoints: next?.points ?? null, nextCost: next ? cents(next.costK * 1e5 * state.economy.inflationIndex) : null, nextHours: next?.hours ?? null, available: s.requires.every((r) => (c.skills[r.id]?.level ?? 0) >= r.level) };
     }),
     upgrades: UPGRADES.map((u) => {
       const cur = c.upgrades[u.id];
       const level = cur?.level ?? 0;
       const next = u.levels[level];
-      return { id: u.id, name: u.name, description: u.description, level, maxLevel: u.levels.length, installing: cur?.installingLevel ?? null, doneDate: cur?.doneDay ? formatDate(cur.doneDay * 24, state.startYear, false) : null, nextCost: next ? cents(next.costM * 1e8 * state.economy.inflationIndex) : null, nextUpkeepK: next?.upkeepK ?? null, nextDays: next?.days ?? null, nextEffects: next?.effects ?? null, nextUnlocks: next?.unlocks ?? null, requiresTech: u.requiresTech ?? null, requiresCapability: u.requiresCapability ?? null, levels: u.levels };
+      return { id: u.id, name: u.name, description: u.description, level, maxLevel: u.levels.length, installing: cur?.installingLevel ?? null, doneDate: cur?.doneTick ? formatDate(cur.doneTick, state.epochDay) : null, nextCost: next ? cents(next.costM * 1e8 * state.economy.inflationIndex) : null, nextUpkeepK: next?.upkeepK ?? null, nextHours: next ? levelHours(TIMING.upgradeInstallHours, level + 1) : null, nextEffects: next?.effects ?? null, nextUnlocks: next?.unlocks ?? null, requiresTech: u.requiresTech ?? null, requiresCapability: u.requiresCapability ?? null, levels: u.levels };
     }),
     capabilities: Object.entries(CAPABILITY_LABELS).map(([k, label]) => ({ id: k, label, unlocked: !!caps[k as keyof typeof caps] })),
     modifiers: mods,
-    achievements: ACHIEVEMENTS.map((a) => ({ id: a.id, name: a.name, description: a.description, xp: a.xp, unlocked: c.achievements[a.id] !== undefined ? formatDate(c.achievements[a.id], state.startYear, false) : null })),
+    achievements: ACHIEVEMENTS.map((a) => ({ id: a.id, name: a.name, description: a.description, xp: a.xp, unlocked: c.achievements[a.id] !== undefined ? formatDate(c.achievements[a.id], state.epochDay, false) : null })),
   };
 }
 
@@ -731,7 +766,7 @@ export function market(state: WorldState, cid: string) {
     newAircraft: AIRCRAFT_MODELS.map((m) => {
       const lease = leaseQuote(state, c, m, 0, 100, 'operating', 72);
       const fin = leaseQuote(state, c, m, 0, 100, 'finance', 120);
-      return { ...m, price: newPrice(state, m), leaseMonthly: lease.monthlyPayment, leaseDeposit: lease.deposit, financeLeaseMonthly: fin.monthlyPayment, deliveryDays: deliveryDays(state, m), leaseDeliveryDays: Math.round(21 + deliveryDays(state, m) / 4), allowed: !m.requires || !!caps[m.requires], grounded: (state.groundedModels[m.id] ?? 0) > state.tick };
+      return { ...m, price: newPrice(state, m), leaseMonthly: lease.monthlyPayment, leaseDeposit: lease.deposit, financeLeaseMonthly: fin.monthlyPayment, deliveryHours: deliveryHours(state, m), leaseDeliveryHours: lessorDeliveryHours(state, m), allowed: !m.requires || !!caps[m.requires], grounded: (state.groundedModels[m.id] ?? 0) > state.tick };
     }),
     used: state.usedMarket.map((l) => {
       const m = MODELS[l.modelId];
@@ -816,7 +851,7 @@ export function cargo(state: WorldState, cid: string) {
   });
   return {
     certified: !!caps.cargoOps,
-    contracts: state.cargoContracts.filter((x) => x.companyId === cid || (!x.companyId && x.expiresDay > dayOf(state.tick))).map((x) => ({ ...x, kind: x.kind ?? 'general', kindLabel: CARGO_KINDS[x.kind ?? 'general'].label, blocker: x.companyId ? null : cargoKindBlocker(c, x.kind ?? 'general', x.origin), mine: x.companyId === cid, distanceKm: pairBase(x.origin, x.destination).distanceKm, expires: formatDate(x.expiresDay * 24, state.startYear, false), routeOpen: Object.values(state.routes).some((r) => r.companyId === cid && r.origin === x.origin && r.destination === x.destination) })),
+    contracts: state.cargoContracts.filter((x) => x.companyId === cid || (!x.companyId && x.expiresDay > dayOf(state.tick))).map((x) => ({ ...x, kind: x.kind ?? 'general', kindLabel: CARGO_KINDS[x.kind ?? 'general'].label, blocker: x.companyId ? null : cargoKindBlocker(c, x.kind ?? 'general', x.origin), mine: x.companyId === cid, distanceKm: pairBase(x.origin, x.destination).distanceKm, expires: formatDate(x.expiresDay * 24, state.epochDay, false), routeOpen: Object.values(state.routes).some((r) => r.companyId === cid && r.origin === x.origin && r.destination === x.destination) })),
     routes: cargoRoutes,
     totalCargoKg: c.stats.totalCargoKg,
     freighters: Object.values(state.aircraft).filter((a) => a.companyId === cid && MODELS[a.modelId].freighter).length,
@@ -830,7 +865,7 @@ export function news(state: WorldState, cid: string, limit = 150) {
     .filter((n) => !n.private || n.companyId === cid)
     .slice(-limit)
     .reverse()
-    .map((n) => ({ ...n, date: formatDate(n.tick, state.startYear), own: n.companyId === cid }));
+    .map((n) => ({ ...n, date: formatDate(n.tick, state.epochDay), own: n.companyId === cid }));
 }
 
 export function statistics(state: WorldState, cid: string) {
@@ -838,9 +873,9 @@ export function statistics(state: WorldState, cid: string) {
   return {
     totals: c.stats,
     onTimeRate: c.stats.onTime + c.stats.delayed > 0 ? c.stats.onTime / (c.stats.onTime + c.stats.delayed) : 1,
-    daily: c.history.map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), pax: h.pax, flights: h.flights, fleet: h.fleet, loadFactor: h.ask > 0 ? h.rpk / h.ask : 0, revenue: h.revenue, expenses: h.expenses, valuation: h.valuation, cargoKg: h.cargoKg })),
-    months: c.months.map((m) => ({ label: monthLabel(m.month, state.startYear), revenue: m.revenue, expenses: m.expenses, operatingProfit: m.operatingProfit, netProfit: m.netProfit, pax: m.pax, loadFactor: m.ask > 0 ? m.rpk / m.ask : 0 })),
-    marketShare: state.marketHistory.map((m) => ({ label: formatDate(m.day * 24, state.startYear, false), ...Object.fromEntries(Object.entries(m.shares).map(([k, v]) => [state.companies[k]?.code ?? k, +(v * 100).toFixed(2)])) })),
+    daily: c.history.map((h) => ({ label: formatDate(h.day * 24, state.epochDay, false), pax: h.pax, flights: h.flights, fleet: h.fleet, loadFactor: h.ask > 0 ? h.rpk / h.ask : 0, revenue: h.revenue, expenses: h.expenses, valuation: h.valuation, cargoKg: h.cargoKg })),
+    months: c.months.map((m) => ({ label: monthLabel(m.month), revenue: m.revenue, expenses: m.expenses, operatingProfit: m.operatingProfit, netProfit: m.netProfit, pax: m.pax, loadFactor: m.ask > 0 ? m.rpk / m.ask : 0 })),
+    marketShare: state.marketHistory.map((m) => ({ label: formatDate(m.day * 24, state.epochDay, false), ...Object.fromEntries(Object.entries(m.shares).map(([k, v]) => [state.companies[k]?.code ?? k, +(v * 100).toFixed(2)])) })),
     companies: Object.values(state.companies).map((x) => ({ code: x.code, color: x.color, name: x.name })),
   };
 }
@@ -859,8 +894,8 @@ export function economy(state: WorldState) {
     carbonPrice: e.carbonPrice,
     leaseMarket: e.leaseMarket,
     maintenanceCostIndex: e.maintenanceCostIndex,
-    history: e.history.slice(-365).map((h) => ({ ...h, label: formatDate(h.day * 24, state.startYear, false) })),
-    events: state.events.map((ev) => ({ ...ev, ends: formatDate(ev.endTick, state.startYear, false) })),
+    history: e.history.slice(-365).map((h) => ({ ...h, label: formatDate(h.day * 24, state.epochDay, false) })),
+    events: state.events.map((ev) => ({ ...ev, ends: formatDate(ev.endTick, state.epochDay, false) })),
   };
 }
 
@@ -904,7 +939,7 @@ export function commercial(state: WorldState, cid: string) {
     paxFleet,
     refitPerItem: { seats: Math.round(60_000 * paxFleet * infl), ifeStep: Math.round(90_000 * paxFleet * infl), wifiInstall: Math.round(120_000 * paxFleet * infl) },
     satisfaction: c.satisfaction,
-    satHistory: c.history.slice(-90).filter((h) => h.sat !== undefined).map((h) => ({ label: formatDate(h.day * 24, state.startYear, false), satisfaction: h.sat! })),
+    satHistory: c.history.slice(-90).filter((h) => h.sat !== undefined).map((h) => ({ label: formatDate(h.day * 24, state.epochDay, false), satisfaction: h.sat! })),
     feedback30: feedbackSummary(c, 30),
     awareness: c.awareness,
     loyalty: c.loyalty,
@@ -936,7 +971,7 @@ export function missions(state: WorldState, cid: string) {
   return {
     offers: b.offers.map(fmt),
     active: b.active.map(fmt),
-    log: [...b.log].reverse().map((l) => ({ ...l, date: formatDate(l.day * 24, state.startYear, false) })),
+    log: [...b.log].reverse().map((l) => ({ ...l, date: formatDate(l.day * 24, state.epochDay, false) })),
     completed: b.completed,
     failed: b.failed,
     nextRefreshIn: Math.max(0, b.nextRefreshDay - day),
@@ -963,7 +998,7 @@ export function alliances(state: WorldState, cid: string) {
         .map((m) => {
           const fleet = Object.values(state.aircraft).filter((a) => a.companyId === m.id).length;
           const routes = Object.values(state.routes).filter((r) => r.companyId === m.id).length;
-          return { id: m.id, name: m.name, code: m.code, color: m.color, isAI: m.isAI, fleet, routes, bases: Object.keys(m.bases), reputation: m.reputation.overall, joinedDay: al.joined[m.id] ?? 0, joined: formatDate((al.joined[m.id] ?? 0) * 24, state.startYear, false) };
+          return { id: m.id, name: m.name, code: m.code, color: m.color, isAI: m.isAI, fleet, routes, bases: Object.keys(m.bases), reputation: m.reputation.overall, joinedDay: al.joined[m.id] ?? 0, joined: formatDate((al.joined[m.id] ?? 0) * 24, state.epochDay, false) };
         });
       const airports = new Set<string>();
       for (const r of Object.values(state.routes)) if (al.members.includes(r.companyId)) { airports.add(r.origin); airports.add(r.destination); }
@@ -979,5 +1014,107 @@ export function alliances(state: WorldState, cid: string) {
         destinations: airports.size,
       };
     }),
+  };
+}
+
+// ------------------------------------------------------------------ Flight detail (dispatch release)
+
+const PHASE_ORDER = ['scheduled', 'planned', 'released', 'boarding', 'offblock', 'taxi', 'airborne', 'landed', 'onblock', 'turnaround'] as const;
+
+export function flightDetail(state: WorldState, cid: string, flightId: string) {
+  const c = co(state, cid);
+  const f = state.flightsToday.find((x) => x.id === flightId);
+  if (!f || f.companyId !== c.id) throw new GameError('Flight not found (only today\'s flights are kept).');
+  const ac = state.aircraft[f.aircraftId];
+  const m = ac ? MODELS[ac.modelId] : undefined;
+  const MIN = 60_000;
+  const editable = f.phase === 'scheduled' || f.phase === 'planned';
+  // Before release the plan is a live preview; after it, the stored release.
+  const release = f.release && !editable ? f.release : ac ? planFlight(state, c, ac, f, f.dispatch) : null;
+  const turn = f.turn ?? (ac && editable ? turnaroundPlan(state, c, ac, f).tasks : null);
+  const t = flightTimes(f);
+  const turnMin = ac ? turnaroundMinutes(state, c, MODELS[ac.modelId], f.to) : 0;
+  const plannedAt: Record<string, number> = {
+    scheduled: f.std - FLIGHT_TIMING.planBeforeMin * MIN - 1,
+    planned: f.std - FLIGHT_TIMING.planBeforeMin * MIN,
+    released: f.std - FLIGHT_TIMING.releaseBeforeMin * MIN,
+    boarding: turn?.find((x) => x.key === 'board')?.start ?? f.std - 30 * MIN,
+    offblock: t.offblock,
+    taxi: t.offblock + FLIGHT_TIMING.pushbackMin * MIN,
+    airborne: t.airborne,
+    landed: t.landed,
+    onblock: t.onblock,
+    turnaround: t.onblock,
+  };
+  const reached = f.phase === 'cancelled' ? -1 : f.phase === 'completed' ? PHASE_ORDER.length : PHASE_ORDER.indexOf(f.phase as (typeof PHASE_ORDER)[number]);
+  const phases = PHASE_ORDER.map((p, i) => ({
+    key: p,
+    label: PHASE_LABEL[p],
+    at: f.times[p] ?? (p === 'scheduled' ? null : plannedAt[p]),
+    actual: f.times[p] !== undefined,
+    state: (i < reached ? 'done' : i === reached ? 'current' : 'pending') as 'done' | 'current' | 'pending',
+  }));
+  const turnaroundDone = f.times.completed ?? t.onblock + turnMin * MIN;
+  const seats = f.seats.F + f.seats.J + f.seats.Y;
+  const pax = f.pax.F + f.pax.J + f.pax.Y;
+  const age = ac ? aircraftAge(state, ac) : 0;
+  const est = ac && !f.result ? flightCosts(state, c, ac.modelId, age, ac.condition, f.from, f.to, f.distanceKm, f.blockMin, f.pax, seats, f.cargoKg, release?.fuel.burn) : null;
+  const revenue = f.revenue + f.cargoRevenue + f.ancillary;
+  const distribution = est ? cents(f.revenue * 0.09 * (1 - getModifiers(state, c).adminCost)) : 0;
+  return {
+    id: f.id,
+    flightNo: flightNumber(c.code, f),
+    from: f.from,
+    to: f.to,
+    fromName: AIRPORTS[f.from]?.name ?? f.from,
+    toName: AIRPORTS[f.to]?.name ?? f.to,
+    fromCity: AIRPORTS[f.from]?.city ?? f.from,
+    toCity: AIRPORTS[f.to]?.city ?? f.to,
+    distanceKm: Math.round(f.distanceKm),
+    registration: ac?.registration ?? '',
+    model: m?.name ?? '',
+    modelId: ac?.modelId ?? '',
+    perfSource: ac ? PERFORMANCE[ac.modelId].src : 'e',
+    perfNote: ac ? PERFORMANCE[ac.modelId].note ?? null : null,
+    aircraftAt: ac ? (ac.inFlight ? 'in flight' : ac.loc ?? ac.base) : null,
+    std: f.std,
+    sta: f.sta,
+    etd: t.offblock,
+    eta: t.onblock,
+    blockMin: f.blockMin,
+    phase: f.phase,
+    phaseLabel: f.waitingAircraft ? 'Waiting for aircraft' : PHASE_LABEL[f.phase],
+    waitingAircraft: !!f.waitingAircraft,
+    status: f.status,
+    delayMin: f.delayMin,
+    delayCauses: f.delayCauses ?? [],
+    cancelReason: f.cancelReason ?? null,
+    blocks: f.blocks ?? [],
+    phases,
+    turnaroundDone,
+    editable,
+    dispatch: f.dispatch ?? {},
+    policy: c.dispatch ?? { costIndex: DISPATCH.defaultCostIndex, extraFuelMin: 0 },
+    maxFL: ac ? PERFORMANCE[ac.modelId].maxFL : 0,
+    release,
+    turn,
+    load: { seats, pax, paxByClass: f.pax, seatsByClass: f.seats, cargoKg: Math.round(f.cargoKg), offload: f.offload ?? null },
+    money: f.result
+      ? { final: true, revenue: f.result.revenue, costs: f.result.costs, profit: f.result.profit }
+      : est
+        ? {
+            final: false,
+            revenue,
+            costs: { fuel: est.fuel, carbon: est.carbon, airportFees: est.airportFees, navigation: est.navigation, handling: est.handling, catering: est.catering, maintenance: est.maintenance, distribution },
+            profit: revenue - est.total - distribution,
+          }
+        : null,
+    rules: {
+      paxMassKg: DISPATCH.paxMassKg,
+      bagMassKg: DISPATCH.bagMassKg,
+      contingencyPct: DISPATCH.contingencyPct,
+      finalReserveMin: DISPATCH.finalReserveMin,
+      lateMin: DISPATCH.lateMin,
+    },
   };
 }

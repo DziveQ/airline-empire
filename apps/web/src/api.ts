@@ -1,9 +1,9 @@
 /**
  * HTTP client, view/command hooks and the live event stream.
  */
-import { createContext, useContext, useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { views, Command, CommandResult } from '@ae/engine';
+import type { views, Command, CommandResult, AwayReport } from '@ae/engine';
 import { toast } from './toast';
 
 const TOKEN_KEY = 'ae.token';
@@ -65,18 +65,23 @@ export type ViewData = {
   missions: ReturnType<Views['missions']>;
   alliances: ReturnType<Views['alliances']>;
   operations: ReturnType<Views['operations']>;
+  flight: ReturnType<Views['flightDetail']>;
 };
 export type ViewName = keyof ViewData;
 export type Clock = ReturnType<Views['clock']>;
 export type Economy = ReturnType<Views['economy']>;
 export type SetupOptions = ReturnType<Views['setupOptions']>;
-export type { Command, CommandResult };
+export type { Command, CommandResult, AwayReport };
 
 export interface GameStateInfo {
   companyId: string;
   isCreator: boolean;
-  paused: boolean;
-  speed: number;
+  /** Server wall clock (UTC ms) when the response was built. */
+  now: number;
+  /** Set when the world's simulation failed and it is read-only. */
+  broken: string | null;
+  /** "While you were away" report, sent once after an absence. */
+  away: AwayReport | null;
   clock: Clock;
   header: ViewData['header'];
   economy: Economy;
@@ -98,8 +103,9 @@ export function useGame(): GameCtx {
   return g;
 }
 
-/** Views that change every simulated hour (live flights). */
-const HOURLY: ViewName[] = ['map', 'dashboard', 'header', 'operations', 'fleet'];
+/** Views that change as flights move (refreshed at most every LIVE_REFRESH_MS). */
+const HOURLY: ViewName[] = ['map', 'dashboard', 'header', 'operations', 'fleet', 'flight'];
+const LIVE_REFRESH_MS = 8000;
 
 export function useView<K extends ViewName>(name: K, arg?: string | number, enabled = true) {
   const { worldId } = useGame();
@@ -117,7 +123,11 @@ export function useGameState() {
   const { worldId } = useGame();
   return useQuery({
     queryKey: ['state', worldId],
-    queryFn: () => api<GameStateInfo>(`/worlds/${worldId}/state`),
+    queryFn: async () => {
+      const r = await api<GameStateInfo>(`/worlds/${worldId}/state`);
+      setServerNow(r.now);
+      return r;
+    },
   });
 }
 
@@ -153,7 +163,7 @@ export function invalidateGame(qc: QueryClient, worldId: string): void {
 }
 
 type ServerEvent =
-  | { type: 'tick'; clock: Clock; paused: boolean; speed: number }
+  | { type: 'tick'; clock: Clock; now: number }
   | { type: 'day'; day: number }
   | { type: 'changed' };
 
@@ -169,14 +179,15 @@ export function useWorldEvents(worldId: string): void {
     let pendingDay: ReturnType<typeof setTimeout> | null = null;
     const onEvent = (e: ServerEvent) => {
       if (e.type === 'tick') {
-        qc.setQueryData<GameStateInfo>(['state', worldId], (old) => (old ? { ...old, clock: e.clock, paused: e.paused, speed: e.speed } : old));
+        setServerNow(e.now);
+        qc.setQueryData<GameStateInfo>(['state', worldId], (old) => (old ? { ...old, clock: e.clock } : old));
         const now = Date.now();
-        if (now - lastHourly.current > 1200) {
+        if (now - lastHourly.current > LIVE_REFRESH_MS) {
           lastHourly.current = now;
           for (const v of HOURLY) void qc.invalidateQueries({ queryKey: ['view', worldId, v] });
         }
       } else {
-        // Coalesce bursts (fast speeds) into one refetch.
+        // Coalesce bursts (catch-up after a reconnect) into one refetch.
         const now = Date.now();
         const wait = now - lastDay.current > 1500 ? 0 : 1500;
         if (!pendingDay) {
@@ -210,4 +221,27 @@ export function useWorldEvents(worldId: string): void {
       es?.close();
     };
   }, [worldId, qc]);
+}
+
+// ------------------------------------------------------------------ Real-time clock
+
+/** Difference between the server's wall clock and this browser's. */
+let serverOffset = 0;
+export function setServerNow(serverMs: number): void {
+  serverOffset = serverMs - Date.now();
+}
+
+/** Current UTC time as the server sees it. */
+export function serverNow(): number {
+  return Date.now() + serverOffset;
+}
+
+/** Re-renders every `everyMs` with the current server time (UTC ms). */
+export function useNow(everyMs = 1000): number {
+  const [now, setNow] = useState(serverNow);
+  useEffect(() => {
+    const id = setInterval(() => setNow(serverNow()), everyMs);
+    return () => clearInterval(id);
+  }, [everyMs]);
+  return now;
 }

@@ -4,15 +4,28 @@ import { AIRPORTS } from '../data/airports';
 import { MINUTES_PER_WEEK } from '../core/time';
 import { GameError } from '../core/util';
 import { getModifiers, hasCapability } from './modifiers';
+import { DISPATCH } from '../data/performance';
+import { etopsBlock } from './dispatch';
 
 /** Share of each airport's slot capacity used by airlines outside the simulation. */
 export const BACKGROUND_SLOT_SHARE: Record<number, number> = { 1: 0.15, 2: 0.3, 3: 0.45, 4: 0.6, 5: 0.74 };
 export const LONG_HAUL_KM = 5500;
 export const DEPARTURES_PER_GATE_DAY = 8;
 
-/** Block time in minutes: 30 min taxi/climb/approach + cruise. */
-export function blockMinutes(distanceKm: number, model: AircraftModel): number {
-  return Math.round(30 + (distanceKm / model.speedKmh) * 60);
+/**
+ * Scheduled block time in minutes: taxi out and in (by airport size,
+ * averaged over both directions so one figure covers the rotation), climb
+ * and approach allowance, and still-air cruise. Without airports the
+ * overhead is 30 minutes. Actual times differ with winds and congestion.
+ */
+export function blockMinutes(distanceKm: number, model: AircraftModel, from?: string, to?: string): number {
+  let overhead = 30;
+  if (from && to && AIRPORTS[from] && AIRPORTS[to]) {
+    const o = AIRPORTS[from].size;
+    const d = AIRPORTS[to].size;
+    overhead = (DISPATCH.taxiOutMin[o] + DISPATCH.taxiInMin[d] + DISPATCH.taxiOutMin[d] + DISPATCH.taxiInMin[o]) / 2 + DISPATCH.airborneAllowanceMin + DISPATCH.schedulePaddingMin;
+  }
+  return Math.round(overhead + (distanceKm / model.speedKmh) * 60);
 }
 
 function baseTurn(model: AircraftModel): number {
@@ -45,7 +58,7 @@ export interface RotationTiming {
 
 export function rotationTiming(state: WorldState, c: Company, ac: Aircraft, route: Route, startMinute: number): RotationTiming {
   const model = MODELS[ac.modelId];
-  const block = blockMinutes(route.distanceKm, model);
+  const block = blockMinutes(route.distanceKm, model, route.origin, route.destination);
   const turnOut = turnaroundMinutes(state, c, model, route.destination);
   const turnBase = turnaroundMinutes(state, c, model, route.origin);
   const outDep = startMinute;
@@ -83,7 +96,7 @@ export function weeklyBlockHours(state: WorldState, c: Company, ac: Aircraft): n
   for (const r of ac.rotations) {
     const route = state.routes[r.routeId];
     if (!route) continue;
-    total += 2 * blockMinutes(route.distanceKm, MODELS[ac.modelId]);
+    total += 2 * blockMinutes(route.distanceKm, MODELS[ac.modelId], route.origin, route.destination);
   }
   return total / 60;
 }
@@ -101,6 +114,8 @@ export function checkRouteFeasible(state: WorldState, c: Company, model: Aircraf
     if (ap.runwayM < model.runwayM) throw new GameError(`${model.name} needs ${model.runwayM} m of runway; ${code} has ${ap.runwayM} m.`);
   }
   if (route.distanceKm > LONG_HAUL_KM && !hasCapability(c, 'longHaul')) throw new GameError('Routes over 5,500 km require Long-Haul Operations (ETOPS) research.');
+  const etops = etopsBlock(c, model, route.origin, route.destination);
+  if (etops) throw new GameError(etops);
 }
 
 export function gateCapacityPerDay(state: WorldState, c: Company, airport: string): number {

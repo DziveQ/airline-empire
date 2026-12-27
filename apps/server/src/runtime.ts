@@ -1,93 +1,98 @@
 /**
- * World runtime: keeps active worlds in memory and advances them on a real
- * time clock that is independent of any client. Speeds are game hours per
- * real second. Commands and ticks run on the same event loop, so every
- * command sees a consistent state between two ticks.
+ * World runtime. Worlds run in real time and never pause: every loaded world
+ * is advanced to the wall clock once a second, and a world that is not in
+ * memory is caught up the moment it is loaded (the engine processes every
+ * missed event in order, so the result equals having run all along).
+ * Commands and catch-up run on the same event loop, so every command sees the
+ * world as of "now".
  */
-import { advance, views, type WorldState } from '@ae/engine';
+import { advanceTo, markSeen, views, type AwayReport, type WorldState } from '@ae/engine';
 import { loadLatest, newCursor, saveWorld, type SaveCursor } from './persistence';
 
-export const SPEEDS = [1, 2, 5, 10] as const;
-export type Speed = (typeof SPEEDS)[number];
-
-const LOOP_MS = 100;
+const LOOP_MS = 1000;
 const SAVE_EVERY_MS = 60_000;
-/** Single-player worlds pause this long after the last client disconnects. */
-const IDLE_PAUSE_MS = 10_000;
-/** Unload worlds from memory after this long without clients. */
+/** While a player has the game open, refresh their presence this often. */
+const PRESENCE_EVERY_MS = 30_000;
+/** Unload worlds from memory after this long without clients (they catch up on reload). */
 const UNLOAD_MS = 10 * 60_000;
 
 export type ServerEvent =
-  | { type: 'tick'; clock: ReturnType<typeof views.clock>; paused: boolean; speed: Speed }
+  | { type: 'tick'; clock: ReturnType<typeof views.clock>; now: number }
   | { type: 'day'; day: number }
   | { type: 'changed' };
 
 type Listener = (e: ServerEvent) => void;
 
 export class WorldRuntime {
-  paused = true;
-  speed: Speed = 1;
-  private carry = 0;
   private lastSave = Date.now();
   private saving: Promise<void> | null = null;
   private dirty = false;
-  private listeners = new Set<Listener>();
+  private listeners = new Map<Listener, string>();
   private lastClientAt = Date.now();
+  private lastPresence = 0;
   private cursor: SaveCursor;
+  /** Away reports waiting to be shown, by company id. */
+  private away = new Map<string, AwayReport>();
+  /** Set when the simulation throws; the world is then served read-only. */
+  broken: string | null = null;
 
   constructor(public state: WorldState) {
     this.cursor = newCursor(state);
   }
 
-  get clientCount(): number {
-    return this.listeners.size;
-  }
-
-  subscribe(fn: Listener): () => void {
-    this.listeners.add(fn);
+  subscribe(fn: Listener, companyId: string): () => void {
+    this.listeners.set(fn, companyId);
     this.lastClientAt = Date.now();
+    this.seen(companyId);
     return () => {
       this.listeners.delete(fn);
       this.lastClientAt = Date.now();
+      this.seen(companyId);
     };
   }
 
   emit(e: ServerEvent): void {
-    for (const l of this.listeners) l(e);
+    for (const l of this.listeners.keys()) l(e);
   }
 
   tickEvent(): ServerEvent {
-    return { type: 'tick', clock: views.clock(this.state), paused: this.paused, speed: this.speed };
+    return { type: 'tick', clock: views.clock(this.state), now: Date.now() };
   }
 
-  setPaused(p: boolean): void {
-    this.paused = p;
-    this.carry = 0;
-    this.emit(this.tickEvent());
-    if (p) void this.save();
-  }
-
-  setSpeed(s: Speed): void {
-    this.speed = s;
-    this.emit(this.tickEvent());
-  }
-
-  /** Advance whole hours, emitting day events at midnight. */
-  advanceHours(hours: number): void {
-    for (let i = 0; i < hours; i++) {
-      const before = Math.floor(this.state.tick / 24);
-      advance(this.state, 1);
-      const after = Math.floor(this.state.tick / 24);
-      if (after !== before) this.emit({ type: 'day', day: after });
+  /** Advance the world to the wall clock, emitting tick (something changed) and day events. */
+  catchUp(): void {
+    if (this.broken) return;
+    const before = this.state.tick;
+    const seq0 = this.state.queueSeq;
+    try {
+      advanceTo(this.state, Date.now());
+    } catch (err) {
+      this.broken = err instanceof Error ? err.message : String(err);
+      console.error(`World ${this.state.id} simulation error; world stopped.`, err);
+      return;
     }
-    this.dirty = true;
-    this.emit(this.tickEvent());
+    // Flight events run between hours too: any processed event schedules the next one.
+    if (this.state.tick !== before || this.state.queueSeq !== seq0) {
+      this.dirty = true;
+      const d0 = Math.floor(before / 24);
+      const d1 = Math.floor(this.state.tick / 24);
+      if (d1 !== d0) this.emit({ type: 'day', day: d1 });
+      this.emit(this.tickEvent());
+    }
   }
 
-  /** Jump to the next midnight. */
-  advanceDay(): void {
-    const hoursLeft = 24 - (this.state.tick % 24);
-    this.advanceHours(hoursLeft);
+  /** Record that a player has the game open; keeps any away report for them. */
+  seen(companyId: string): void {
+    const r = markSeen(this.state, companyId, Date.now());
+    if (r) this.away.set(companyId, r);
+    this.dirty = true;
+  }
+
+  /** The pending "While you were away" report for a player, once. */
+  takeAwayReport(companyId: string): AwayReport | null {
+    const r = this.away.get(companyId) ?? null;
+    this.away.delete(companyId);
+    return r;
   }
 
   markChanged(): void {
@@ -96,19 +101,12 @@ export class WorldRuntime {
   }
 
   /** Called by the registry loop. */
-  loop(dtMs: number): void {
+  loop(): void {
     const now = Date.now();
-    if (!this.paused && this.listeners.size === 0 && now - this.lastClientAt > IDLE_PAUSE_MS) {
-      this.setPaused(true);
-    }
-    if (!this.paused) {
-      this.carry += (this.speed * dtMs) / 1000;
-      const whole = Math.floor(this.carry);
-      if (whole > 0) {
-        this.carry -= whole;
-        // Never fall more than a day behind if the event loop stalls.
-        this.advanceHours(Math.min(whole, 24));
-      }
+    this.catchUp();
+    if (this.listeners.size && now - this.lastPresence > PRESENCE_EVERY_MS) {
+      this.lastPresence = now;
+      for (const cid of new Set(this.listeners.values())) this.seen(cid);
     }
     if (this.dirty && now - this.lastSave > SAVE_EVERY_MS) void this.save();
   }
@@ -137,27 +135,18 @@ class Registry {
   private worlds = new Map<string, WorldRuntime>();
   private loading = new Map<string, Promise<WorldRuntime | null>>();
   private timer: NodeJS.Timeout | null = null;
-  private last = Date.now();
 
   start(): void {
     if (this.timer) return;
-    this.last = Date.now();
     this.timer = setInterval(() => this.loopAll(), LOOP_MS);
   }
 
   private loopAll(): void {
-    const now = Date.now();
-    const dt = now - this.last;
-    this.last = now;
     for (const [id, rt] of this.worlds) {
-      try {
-        rt.loop(dt);
-      } catch (err) {
-        console.error(`World ${id} simulation error; pausing.`, err);
-        rt.paused = true;
-      }
-      if (rt.paused && rt.idleFor() > UNLOAD_MS) {
-        void rt.save().then(() => this.worlds.delete(id));
+      rt.loop();
+      if (rt.idleFor() > UNLOAD_MS) {
+        this.worlds.delete(id);
+        void rt.save();
       }
     }
   }
@@ -173,7 +162,16 @@ class Registry {
     if (hit) return hit;
     let p = this.loading.get(worldId);
     if (!p) {
-      p = loadLatest(worldId).then((state) => (state ? this.add(state) : null));
+      p = loadLatest(worldId).then((state) => {
+        if (!state) return null;
+        const rt = this.add(state);
+        // Offline progress: process everything that happened while unloaded.
+        const t = Date.now();
+        rt.catchUp();
+        const ms = Date.now() - t;
+        if (ms > 200) console.log(`World ${worldId} caught up ${state.tick} in ${ms} ms`);
+        return rt;
+      });
       this.loading.set(worldId, p);
       p.finally(() => this.loading.delete(worldId));
     }

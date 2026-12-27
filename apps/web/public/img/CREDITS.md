@@ -1,0 +1,47 @@
+# Photo credits
+
+All photographs in this folder come from Wikimedia Commons and are used under the licence shown. Files ending in `-s.jpg` are smaller copies of the same photo. The game labels these photos as representative: they show an aircraft type or a kind of place, not the player's aircraft or a specific airport.
+
+Photos under CC BY-SA keep that licence. Follow the source link for the full author, licence and any changes.
+
+| File | Shows | Author | Licence | Source |
+| --- | --- | --- | --- | --- |
+| a320.jpg | Airbus A320neo family jet in flight | Acroterion | CC BY-SA 4.0 | [Frontier Airbus A320neo N354FR BWI MD1.jpg](https://commons.wikimedia.org/wiki/File:Frontier_Airbus_A320neo_N354FR_BWI_MD1.jpg) |
+| a321.jpg | Airbus A321neo in Airbus livery climbing out | BriYYZ from Toronto, Canada | CC BY-SA 2.0 | [Airbus Industrie A321neo D-AVXA (29428329122).jpg](https://commons.wikimedia.org/wiki/File:Airbus_Industrie_A321neo_D-AVXA_(29428329122).jpg) |
+| a220.jpg | Airbus A220 in Airbus livery | Romain COUPY | CC BY-SA 4.0 | [Airbus A220-300.jpg](https://commons.wikimedia.org/wiki/File:Airbus_A220-300.jpg) |
+| a330.jpg | Airbus A330neo test aircraft in Airbus livery | New York-air | CC BY-SA 4.0 | [Airbus A330neo F-WTTN 39.jpg](https://commons.wikimedia.org/wiki/File:Airbus_A330neo_F-WTTN_39.jpg) |
+| a350.jpg | Airbus A350 in Airbus livery | Laurent ERRERA from L'Union, France | CC BY-SA 2.0 | [Airbus A350-900 XWB Airbus Industries (AIB) MSN 001 - F-WXWB (9087432464).jpg](https://commons.wikimedia.org/wiki/File:Airbus_A350-900_XWB_Airbus_Industries_(AIB)_MSN_001_-_F-WXWB_(9087432464).jpg) |
+| a380.jpg | Airbus A380 in Airbus livery taking off | Laurent ERRERA from L'Union, France | CC BY-SA 2.0 | [Airbus A380-800 Airbus Industries (AIB) "House colors" F-WWOW - MSN 001 (9880882506).jpg](https://commons.wikimedia.org/wiki/File:Airbus_A380-800_Airbus_Industries_(AIB)_%22House_colors%22_F-WWOW_-_MSN_001_(9880882506).jpg) |
+| b737.jpg | Boeing 737 MAX on approach | Acroterion | CC BY-SA 4.0 | [American Boeing 737-8 MAX N321TG BWI MD1.jpg](https://commons.wikimedia.org/wiki/File:American_Boeing_737-8_MAX_N321TG_BWI_MD1.jpg) |
+| b747.jpg | Boeing 747-8 in Boeing livery in flight | Boeing Dreamscape | CC BY 2.0 | [Boeing 747-8 first flight Everett, WA.jpg](https://commons.wikimedia.org/wiki/File:Boeing_747-8_first_flight_Everett,_WA.jpg) |
+| b767.jpg | Boeing 767 landing | Kuroc622 | CC0 | [AIR DO Boeing 767-300ER JA01HD in Hakodate.jpg](https://commons.wikimedia.org/wiki/File:AIR_DO_Boeing_767-300ER_JA01HD_in_Hakodate.jpg) |
+| b777.jpg | Boeing 777X in Boeing livery | Dan Nevill from Seattle, WA, United States | CC BY 2.0 | [777X Roll-Out (46457914305).jpg](https://commons.wikimedia.org/wiki/File:777X_Roll-Out_(46457914305).jpg) |
+| b787.jpg | Boeing 787 Dreamliner in Boeing livery | Altair78 (derivative work) | CC BY 2.0 | [Boeing 787 roll-out starboard view.jpg](https://commons.wikimedia.org/wiki/File:Boeing_787_roll-out_starboard_view.jpg) |
+| ejet.jpg | Embraer E195-E2 demonstrator | Matti Blume | CC BY-SA 4.0 | [Paris Air Show 2019, Le Bourget (SIAE0710).jpg](https://commons.wikimedia.org/wiki/File:Paris_Air_Show_2019,_Le_Bourget_(SIAE0710).jpg) |
+| crj.jpg | Bombardier CRJ900 regional jet | formulanone | CC BY-SA 2.0 | [Air Canada C-GDJZ Bombardier CRJ900 ATL0514 (52927825234).jpg](https://commons.wikimedia.org/wiki/File:Air_Canada_C-GDJZ_Bombardier_CRJ900_ATL0514_(52927825234).jpg) |
+| atr.jpg | ATR 72-600 in ATR livery | Laurent ERRERA from L'Union, France, derivative work Lämpel | CC BY-SA 2.0 | [ATR 72-600 ATR house colors F-WWEY - MSN 98 retusche.jpg](https://commons.wikimedia.org/wiki/File:ATR_72-600_ATR_house_colors_F-WWEY_-_MSN_98_retusche.jpg) |
+| freighter.jpg | Boeing 777 Freighter on the runway | Robbie Klinkenberg | CC BY-SA 4.0 | [Air China Cargo Boeing 777F B-2097 at Schiphol 27-08-2021.jpg](https://commons.wikimedia.org/wiki/File:Air_China_Cargo_Boeing_777F_B-2097_at_Schiphol_27-08-2021.jpg) |
+| airport_aerial.jpg | Aerial view of a major airport | Mathias Ortmann | CC BY 3.0 | [Airport FRA Kimorg-20090331-125204+0200 (Mathias Ortmann) retouched.jpg](https://commons.wikimedia.org/wiki/File:Airport_FRA_Kimorg-20090331-125204%2B0200_(Mathias_Ortmann)_retouched.jpg) |
+| apron.jpg | Terminal apron with aircraft on stand | Wo st 01 | CC BY-SA 3.0 de | [Aerologic 777-200F.jpg](https://commons.wikimedia.org/wiki/File:Aerologic_777-200F.jpg) |
+| apron2.jpg | Aircraft on stand during turnaround | Wilfredor | CC0 | [LATAM Airbus A320 being serviced at São Paulo-Guarulhos International Airport.jpg](https://commons.wikimedia.org/wiki/File:LATAM_Airbus_A320_being_serviced_at_S%C3%A3o_Paulo-Guarulhos_International_Airport.jpg) |
+| tower.jpg | Airport control tower | Wilfredo Rodríguez (Wilfredor) | CC BY-SA 3.0 | [Aeropuerto Internacional Santiago Mariño.jpg](https://commons.wikimedia.org/wiki/File:Aeropuerto_Internacional_Santiago_Mari%C3%B1o.jpg) |
+| runway_night.jpg | Airliner on the runway at night | tsuna72 from Fukuoka, Japan | CC BY 2.0 | [JA07RJ at Fukuoka Airport runway; 2016.jpg](https://commons.wikimedia.org/wiki/File:JA07RJ_at_Fukuoka_Airport_runway;_2016.jpg) |
+| gate.jpg | Airliner at the gate on a jet bridge | Hansueli Krapf | CC BY-SA 3.0 | [2011-02-08 15-08-48 South Africa - Crossroads.jpg](https://commons.wikimedia.org/wiki/File:2011-02-08_15-08-48_South_Africa_-_Crossroads.jpg) |
+| cabin_economy.jpg | Economy class cabin | L. Shyamal | CC BY-SA 4.0 | [A380 interior.jpg](https://commons.wikimedia.org/wiki/File:A380_interior.jpg) |
+| cabin_business.jpg | Business class suites | N509FZ | CC BY-SA 4.0 | [Business class cabin of B-6969 (20191225075028).jpg](https://commons.wikimedia.org/wiki/File:Business_class_cabin_of_B-6969_(20191225075028).jpg) |
+| lounge.jpg | Airport lounge | Milliped | CC BY-SA 3.0 | [ArlandaSkyteamLounge.JPG](https://commons.wikimedia.org/wiki/File:ArlandaSkyteamLounge.JPG) |
+| cockpit.jpg | Airliner flight deck | TSGT LANCE CHEUNG, USAF. | Public domain | [C-141C Glass Cockpit Upgrade.JPEG](https://commons.wikimedia.org/wiki/File:C-141C_Glass_Cockpit_Upgrade.JPEG) |
+| engine.jpg | Turbofan engine intake | Captainm | CC BY-SA 4.0 | [Airbus A350 A7-ALD Rolls-Royce Trent XWB.jpg](https://commons.wikimedia.org/wiki/File:Airbus_A350_A7-ALD_Rolls-Royce_Trent_XWB.jpg) |
+| engine_wing.jpg | Engine on the wing of a widebody jet | Laurent ERRERA from L'Union, France | CC BY-SA 2.0 | [DSC 8010-F-WZGG - MSN 003 (10512670144).jpg](https://commons.wikimedia.org/wiki/File:DSC_8010-F-WZGG_-_MSN_003_(10512670144).jpg) |
+| hangar.jpg | Widebody jet in a hangar | Dan Nevill from Seattle, WA, United States | CC BY 2.0 | [777X Roll-Out (40407361653).jpg](https://commons.wikimedia.org/wiki/File:777X_Roll-Out_(40407361653).jpg) |
+| hangar_a380.jpg | Airbus A380 in a hangar | Xeper | CC BY-SA 3.0 | [A380 Reveal 2.jpg](https://commons.wikimedia.org/wiki/File:A380_Reveal_2.jpg) |
+| cargo.jpg | Air cargo containers on the apron | Raimond Spekking | CC BY-SA 4.0 | [Unit load devices of Korean Air on San Francisco International Airport-0379.jpg](https://commons.wikimedia.org/wiki/File:Unit_load_devices_of_Korean_Air_on_San_Francisco_International_Airport-0379.jpg) |
+| assembly.jpg | Aircraft final assembly hall | Jetstar Airways | CC BY-SA 2.0 | [At Boeing's Everett factory near Seattle (9130160595).jpg](https://commons.wikimedia.org/wiki/File:At_Boeing%27s_Everett_factory_near_Seattle_(9130160595).jpg) |
+| factory.jpg | Aircraft factory with new jets on the flight line | Jeremy Elson | CC BY-SA 3.0 | [Aerial Boeing Everett Factory October 2011.jpg](https://commons.wikimedia.org/wiki/File:Aerial_Boeing_Everett_Factory_October_2011.jpg) |
+| storm.jpg | Thunderstorm cell | Famartin | CC BY-SA 4.0 | [2016-07-19 14 30 41 Thundestorm with a large cumulonimbus anvil and mammatus hanging from it over the Blue Ridge Mountains of Shenandoah National Park, viewed from U.S. Route 211 (Lee Highway) just east of Collins Avenue in Luray, Virginia.jpg](https://commons.wikimedia.org/wiki/File:2016-07-19_14_30_41_Thundestorm_with_a_large_cumulonimbus_anvil_and_mammatus_hanging_from_it_over_the_Blue_Ridge_Mountains_of_Shenandoah_National_Park,_viewed_from_U.S._Route_211_(Lee_Highway)_just_east_of_Collins_Avenue_in_Luray,_Virginia.jpg) |
+| wing_clouds.jpg | Wing above the clouds | Jonty Kilpatrick | CC BY 3.0 | [Becalmed (95114403).jpeg](https://commons.wikimedia.org/wiki/File:Becalmed_(95114403).jpeg) |
+| regional_airport.jpg | Regional airport terminal at dusk | Algkalv | Public domain | [Alta-lufthavn.jpg](https://commons.wikimedia.org/wiki/File:Alta-lufthavn.jpg) |
+| terminal.jpg | Terminal concourse | Bent Sigmund Olsen from Bergen, Norway | CC BY-SA 2.0 | [Vaernes lufthamn.jpg](https://commons.wikimedia.org/wiki/File:Vaernes_lufthamn.jpg) |
+| simulator.jpg | Full flight simulator | SuperJet International | CC BY-SA 2.0 | [Full Flight Simulator (5573438825).jpg](https://commons.wikimedia.org/wiki/File:Full_Flight_Simulator_(5573438825).jpg) |
+| fleet_line.jpg | New aircraft lined up at the factory airfield | SounderBruce | CC BY-SA 4.0 | [Boeing 737 MAX grounded aircraft near Boeing Field, April 2019.jpg](https://commons.wikimedia.org/wiki/File:Boeing_737_MAX_grounded_aircraft_near_Boeing_Field,_April_2019.jpg) |
+| landing.jpg | Approach to an airport over the wing | Wo st 01 | CC BY-SA 3.0 de | [EDDF-StartbahnWest.jpg](https://commons.wikimedia.org/wiki/File:EDDF-StartbahnWest.jpg) |

@@ -1,6 +1,6 @@
 # Airline Empire - Development Status
 
-Last updated: 27 Dec 2026. Version 0.2 (content expansion, modern UI, some 3D).
+Last updated: 27 Dec 2026. Version 0.6 phase 2 (one complete flight: dispatch, fuel, weights, lifecycle, turnaround, money per flight). Phase 2 is done and waits for the owner's test; phases 3-7 are not started.
 
 ## How to run
 
@@ -12,7 +12,7 @@ npm run dev
 ```
 
 - Web UI: http://localhost:5173 (Vite). API: http://127.0.0.1:3001 (Fastify). Vite proxies `/api` to the API.
-- `npm test` runs 65 automated tests (engine and server, about 30 s).
+- `npm test` runs 89 automated tests (engine and server, about 30 s).
 - `npm run typecheck` type-checks the engine, server and web app.
 - `npm run build` builds the web bundle to `apps/web/dist`.
 - The dev database is SQLite at `apps/server/prisma/data/airline.db`. The Prisma schema is written to stay Postgres-compatible (see "Switching to PostgreSQL").
@@ -20,7 +20,11 @@ npm run dev
 ## Completed features
 
 ### Engine (`packages/engine`, pure TypeScript, no I/O)
-- Deterministic world simulation. One tick is one game hour. A seeded RNG lives in the state, so the same seed and commands always give the same world, and a saved game continues exactly as the unsaved one would (covered by tests).
+- Real-time world (v0.6): 1 game second = 1 real second, UTC, real calendar. An event queue (`advanceTo(state, nowMs)`) processes timed events in order; the hourly step is a self-rescheduling event. One tick is one UTC hour.
+- All durations are in `data/timing.ts`, in real hours: the first research takes about 1.5 h, level-1 upgrades 1 h, the first facility level 2 h, used aircraft arrive in 6 h. These are game-pacing values, labelled as such.
+- Save format v3: v2 worlds are mapped onto real time on load (the latest Monday epoch that keeps weekdays; the world then catches up less than 7 days).
+- "While you were away" report (`markSeen` in `systems/presence.ts`): flights, passengers, delays, cancellations, revenue, cash change and your airline's news since you were last seen.
+- Deterministic world simulation. A seeded RNG lives in the state, so the same seed and commands always give the same world, and a saved game continues exactly as the unsaved one would (covered by tests).
 - Money is stored as integer cents everywhere.
 - 665 real airports in 164 countries with IATA code, coordinates, country, region, size, runway, population, economy, tourism and business indices. Live state per airport: slots, congestion, fees, weather risk, strikes and closures.
 - 62 aircraft models (utility turboprops, regional jets, narrowbodies including C919 and MC-21, widebodies, jumbos and freighters up to the 777-8F) with range, speed, fuel burn, MTOW, runway, price, maintenance, reliability, cargo and lead times. There are 5 cabin presets and custom F/J/Y layouts.
@@ -81,13 +85,13 @@ npm run dev
 ### Server (`apps/server`, Fastify 5 + Prisma 6)
 - Accounts: register, login and logout with scrypt password hashes and 30-day bearer sessions.
 - Multiple worlds per user. The data model is multiplayer-ready: several human companies can share one world. World creation runs the setup wizard (name, code, color, HQ, strategy, difficulty).
-- The server-authoritative clock runs at 1x/2x/5x/10x (game hours per real second), with pause and "advance one day". Only the world creator controls time.
-- The clock never depends on the browser. It pauses automatically 10 s after the last client leaves, and the world unloads after 10 minutes idle.
+- Worlds run in real time and never pause. Loaded worlds advance to the wall clock every second; a world that is not loaded catches up when it is next opened. Worlds unload after 10 minutes without clients.
+- On start-up the server copies the database once per save format (`prisma/data/backups/airline.pre-v3.db`) before worlds are migrated.
 - Commands are validated with zod (all 46 command types) and logged to a CommandLog table.
 - Persistence:
   - A gzip JSON snapshot of the whole state. The 3 newest are kept.
   - Mirror tables (Company, DailyFinancial, NewsItem) are written in the same transaction.
-  - Autosave runs every 60 s, on pause and on shutdown.
+  - Autosave runs every 60 s and on shutdown.
 - A live event stream (SSE) sends tick, day and changed events.
 - Read endpoints expose 21 view models (dashboard, fleet, routes, map, finance and others).
 
@@ -98,7 +102,7 @@ npm run dev
   - Operations: Routes, Fleet, Airports, Hubs, Cargo, Flight Operations.
   - Commercial: Market, Marketing, Passenger Experience, Competitors, Alliances.
   - Corporate: Employees, Finance, Research & Development, Upgrades, Company Settings.
-- Top bar: time controls (Space toggles pause), date, cash, yesterday's P/L, reputation, aircraft airborne, and an alerts popover. Alerts come from `companyAlerts()` in `views.ts` and cover overdraft, low cash, understaffing, cancellations, idle or worn aircraft, losing routes, expiring leases, full base slots and low satisfaction. Bottom status bar: simulation state and the economy ticker.
+- Top bar (now the HUD): live UTC clock and hub local time, cash, yesterday's P/L, reputation, aircraft airborne, and an alerts popover. Alerts come from `companyAlerts()` in `views.ts` and cover overdraft, low cash, understaffing, cancellations, idle or worn aircraft, losing routes, expiring leases, full base slots and low satisfaction. Bottom status bar: simulation state and the economy ticker.
 - Overview is the airline HQ: a navy hero with logo, HQ, positioning, reputation, level, market rank and credit rating, plus the most common aircraft type in livery. Below it are 10 KPI tiles with sparklines, tabbed performance charts, an operations snapshot, an operating-expense donut, alerts and news.
 - Flight Operations (new `operations` view): departure and arrival boards in a FIDS style and a per-aircraft day timeline. Flight numbers are derived from the route for display only.
 - Interactive world map: a dark navy theme. Own routes are colored by 7-day profit, competitors are grey and planned routes are dashed. Live aircraft show their heading and flown track. Layers: competitors, all airports, live flights, congestion and demand. Clicking a route or airport opens a detail panel. The map frames your own network on load. A "Globe" toggle shows the same data on a three.js globe (`game/Globe3D.tsx`).
@@ -118,6 +122,21 @@ npm run dev
   - Research: a technology tree (lanes by category, columns by prerequisite depth, connector lines, selection highlights the chain) beside a detail card. The old list stays as "By category".
 - Route detail: a hero with a framed route map and block time, a direct-cost breakdown for the last 30 days (fuel and carbon, airport and navigation fees, maintenance, catering), and a demand-by-segment chart. The breakdown uses new optional `RouteDayStat` fields (`fuel`, `fees`, `service`, `maint`). They are empty for days before v0.3, and no save version bump was needed.
 - The acquire dialog shows a small procedural 3D model of the aircraft in the airline's color (`game/Aircraft3D.tsx`).
+- v0.5 game shell (Dec 2026): full-screen dark UI that reads as a PC strategy game.
+  - `game/Shell.tsx` (Frame, HudBar, Sidebar, Ticker, shortcuts, event toasts) and `game/GameUI.tsx` (GamePanel, GameWindow, StatChip).
+  - `MapStage` in `sections/WorldMap.tsx`: the persistent map with floating panels (financial overview chart with 30-day totals, recent flights, approximate local-time world clocks, inbox of alerts and messages, world news), a toolbar, a collapsible legend, an empty state with "Open your first route", and an inspector for airports, routes and aircraft.
+  - Map: glowing routes, dimmed competitors, clickable aircraft that move in real time. The radar was removed in v0.6.
+  - Every section opens as a window over the dimmed map; the dark tokens restyle all of them.
+  - World clocks use real IANA time zones (v0.6, `data/timezones.ts`).
+- v0.6 phase 1 UI corrections: border-radius 0 everywhere except map dots and clock faces; no pause, speed or skip controls and no Space or 1-4 shortcuts; panels size to their content; the sidebar sits flush on the left edge; airport dots thin out by zoom; labels have a halo and are drawn on top; the route planner lists short sectors first.
+- v0.4 redesign ("transform into a real game", Dec 2026):
+  - 39 Wikimedia Commons photos in `apps/web/public/img` with `CREDITS.md`, the `Photo` component and photo pickers in `src/art/Photo.tsx`, and a credits card in Company Settings.
+  - Route planner (`sections/RoutePlanner.tsx`): the map fills the screen; a left panel walks through origin, destination search, aircraft (type photo, specs, registration) and weekly frequency; the right panel shows unserved opportunities from the origin, or the destination card and the live forecast. The map frames the route in the gap between the panels.
+  - Overview: photo HQ hero with finance chips and the flagship in livery, a live network map, dark departure and arrival boards, a fleet gallery, and news with thumbnails.
+  - Fleet cards with large type photos plus a livery band, and a side column (fleet mix, maintenance watch, market). Aircraft detail hero uses the type photo.
+  - Photo heroes on Airports (plus network airport cards), Routes (plus a network map), Operations (plus flight tracking map, airborne list, maintenance and station conditions) and Finance.
+  - News: photo thumbnails, a top-story photo and a "Breaking" strip for events. World Map panel and airport panel have photos. Market cards have type photos.
+  - Footer news ticker with the latest headlines.
 - Route planner with live estimates (demand by segment, expected load factor, break-even, weekly P&L, competition). Route detail with pricing, aircraft assignment and history charts.
 - Aircraft detail with a weekly schedule strip, rotations, specs and every fleet action.
 - Finance: KPIs, balance sheet, monthly income statement, loans and leases, budgets.
@@ -133,6 +152,8 @@ npm run dev
   - Staff gating and AI behaviour (rule compliance, network change, cash limits, AI bankruptcy).
   - Time progression, determinism and save/load continuation.
   - Commercial (`commercial.test.ts`): product effects and refit cost, campaigns, missions, alliances, v1 save upgrade.
+  - Flight operations (`flightops.test.ts`): fuel plan arithmetic and reserves, extra fuel adds burn, beyond-tank blocking, MZFW offload (cargo before passengers), take-off-weight limit, short runway, ETOPS (operator and type approval), full phase order and timestamps, cash moves by exactly the flight result at on-block, reactionary delay and task dependencies, ferry of a stranded aircraft, `flight.dispatch` validation and lock after release, v3 to v4 save migration.
+  - Run tests from the repo root (`npm test` or `npx vitest run <file>`). Inside `packages/engine` vitest uses its 5 s default timeout and the long simulations fail falsely.
 - `apps/server/test`: snapshot round trip, newer-format guard, DB save and load with mirrors, command schema validation, password hashing.
 
 ## Current implementation state
@@ -145,12 +166,27 @@ All 8 planned phases have a working first version. The game is playable end to e
 4. Run time and watch flights, revenue and charts update live.
 5. Buy or lease aircraft, take loans, research and expand.
 
-Verified manually in the browser this session:
+v0.6 phase 2, verified on a world seeded 2 days in the past through the real server (headless Edge at 1920x1080):
+- Operations boards show phase labels (Boarding, Taxi, Waiting for aircraft, Completed, Cancelled with reason) and open the flight release.
+- The flight release dialog shows the 10-phase timeline with actual times, the release status with delay codes, dispatch (FL, cost index, track, wind, TAS/GS, alternate, ETOPS, METAR-style weather), fuel plan, weights against MZFW/RTOW/RLW and tanks, the turnaround Gantt and the flight economics.
+- Not checked visually: the edit controls of a flight that is not yet released (all flights of the seeded day had finished at screenshot time). The command path is covered by tests.
+
+Verified manually in the browser earlier:
 - Login, continuing a saved world and every section.
-- Assigning an aircraft to a route, auto-hiring staff and running at 10x.
+- Assigning an aircraft to a route and auto-hiring staff.
+- v0.6: a world seeded 3 days in the past was caught up by the real server on load and showed the away report; the owner's v2 world was migrated and caught up.
 - Leasing an aircraft from the market.
 
 ## Known bugs and limitations
+
+- **Flight operations (v0.6 phase 2)**:
+  - Performance data in `data/performance.ts` is rounded public figures from memory ('p') or estimates ('e'); none is verified against manufacturer documents yet.
+  - Weather is a deterministic model (hash noise by airport and hour plus climate), not a real forecast. Winds use a simple jet-stream model.
+  - The land mask (1 degree) and the 665-airport list decide ETOPS diversion gaps. Overland points are skipped because the airport list is incomplete there; some remote routes may be judged too leniently or too strictly. Example: A330neo JNB-SYD is blocked (ETOPS 180 approval, marked 'e').
+  - No crew duty limits yet (phase 4): a departure over 6 h late is cancelled as a stand-in.
+  - No tankering, no cruise step climbs, no centre-of-gravity limits.
+  - Scheduled block times now include airport taxi times and a 5 min schedule buffer. Saved schedules that were packed tightly at big hubs can overlap a little and produce reactionary delays.
+  - Calibration: 14-day simulation with AI gives about 76% on-time departures (within 15 min) and 14 min average departure delay. Reactionary delay (IATA 93) is the largest cause, as in real operations.
 
 - **Balance**:
   - The player's starting full-service setup (2 leased A320neo at AMS) loses about $0.5-0.9M/month until the network grows. Short routes such as AMS-LHR are weak.
@@ -173,7 +209,7 @@ Verified manually in the browser this session:
    - Make GFL cargo viable.
    - Make small starter networks break even after 6-12 months of good play.
    - Tune the estimator so actual results stay within its band.
-2. Multiplayer UX: join a world by invite code, a player list and a creator-only time-control indicator.
+2. Multiplayer UX: join a world by invite code and a player list.
 3. Trim the snapshot: cap or compact old daily history (monthly aggregates are already kept) and per-aircraft performance arrays.
 4. Code-split the web bundle: lazy-load the map, the 3D components and the chart-heavy sections.
 5. UI overhaul phases 2 to 4 (owner spec "Major UI/UX Overhaul & Content Expansion"):
@@ -182,13 +218,33 @@ Verified manually in the browser this session:
    - Phase 4, polish: motion, empty states, keyboard shortcuts.
 6. UI polish:
    - Onboarding tooltips and empty states on every section.
-   - Keyboard shortcuts for the speeds.
    - Confirm dialogs for big purchases.
    - A responsive layout below 1280 px.
 7. More tests: hub connections, cargo contracts, events, research and skills, and API route tests with `fastify.inject`.
 8. A PostgreSQL deployment profile and a production build that serves the web bundle from Fastify.
 
 ## Exact next development steps
+
+The owner's real-time spec is the priority. Phases 1 and 2 are done; the owner tests phase 2 before phase 3 starts.
+
+Phase 2 summary (where things live):
+- Flight lifecycle: queue events of kind `'flight'` with a `phase` (plan at STD-120 min for human airlines, release at STD-60, board, offblock, taxi, airborne, landed, onblock, done) in `systems/flights.ts` (`runFlightEvent`). `f.next` guards stale events. Money, wear and stats are booked at on-block; `f.result` keeps the flight's revenue and costs for human airlines.
+- Dispatch: `systems/dispatch.ts` (`planFlight`, pure, no RNG): cruise level (optimum plus semicircular rule), winds, alternate within 700 km, fuel components, weights (EASA standard masses), offload order (extra fuel, cargo, Y, J, F), runway and temperature limits, ETOPS. Data in `data/performance.ts` (`PERFORMANCE`, `DISPATCH`, `FLIGHT_TIMING`, `BOARDING_MIN`); weather in `systems/weather.ts`; land mask in `data/landmask.ts`.
+- Turnaround: `turnaroundPlan` (deboard, unload, clean, cater, fuel, load, board, doors, de-icing); a late inbound aircraft compresses to 80% of the scheduled turn (`FLIGHT_TIMING.minTurnRatio`). Stranded aircraft are ferried empty when in range.
+- Commands: `flight.dispatch` (cost index, cruise level, extra fuel; only before release) and `dispatch.policy` (company default cost index and extra fuel minutes).
+- View: `flight` (`views.flightDetail`), shown by `apps/web/src/game/FlightRelease.tsx`; open it anywhere with `openFlightRelease(id)`.
+- Event queue is a binary heap (`core/queue.ts`). Save format v4 (`migrateFlightLifecycle` in `world.ts`).
+
+Phase 3, "an interactive 3D aircraft" (owner spec):
+1. Ask the owner for permission before downloading any model. Propose one free-licensed (commercial use allowed) GLB of the A320neo family or a generic narrowbody, with the source link and licence; record it in ASSETS.md. If downloading is not allowed, give the owner the link and the filename to save as.
+2. Add React Three Fiber (`@react-three/fiber`, `@react-three/drei`) to `apps/web`; lazy-load the scene so three.js stays out of the first bundle.
+3. Part volumes from a JSON file (gear, engines, fuel tanks, wings, cabin) as clickable meshes over the GLB; a panel shows the part's state from the engine.
+4. Engine: per-aircraft upgrades for gear, engines and fuel tanks as commands with costs, downtime and effects that feed `data/performance.ts` values (for example tank capacity, burn factor, MLW). Bump STATE_VERSION and migrate.
+5. Tests for each upgrade's effect on the flight plan; screenshots at 1920x1080 and 1366x768.
+
+Other limits to know about:
+- Mission deadlines, campaign lengths, lease and loan terms and world events still count in real days or months.
+- New-build aircraft lead times are scaled (`newDeliveryHoursPerLeadDay`), so a 360-day catalogue lead time is 7.5 days.
 
 1. Balance: run `npx tsx <scratchpad>/smoke.ts`, a one-year simulation that prints per-airline RASK/CASK and a monthly category breakdown. Recreate it from `packages/engine/test/helpers.ts` if the scratchpad is gone. Then adjust:
    - `INCUMBENT_SHARE` and the incumbent utility in `packages/engine/src/systems/demand.ts`.
@@ -199,7 +255,8 @@ Verified manually in the browser this session:
 3. Snapshot size: in `systems/finance.ts` `closeDay`, keep at most 400 daily history entries per company and 60 `perf` entries per aircraft. Check that the views still have enough data.
 4. Multiplayer: add `POST /api/worlds/:id/join` (an invite code stored on World), a join form in the lobby, and the company setup step for the joining player.
 5. Code splitting: wrap `WorldMap`, `Statistics` and `Finance` in `React.lazy` in `apps/web/src/game/Shell.tsx`.
-6. UI overhaul phase 3 (gameplay): agree the scope with the owner first. Add only systems the engine really runs, and show each new system in the UI only once it works. Reuse `Kpi`, `Donut`, `Meter` and the `.hero` band. Screenshot each section at 1440x900 with a seeded world before you finish.
+6. Redesign follow-up: remaining sections without a photo hero (Hubs, Cargo, Employees, Marketing, Passenger Experience, Competitors, Alliances, Research, Missions, Statistics, Market header) can use `PageHero` with a fitting photo from `photos.json`. Check each at 1440x900 with a seeded world.
+7. UI overhaul phase 3 (gameplay): agree the scope with the owner first. Add only systems the engine really runs, and show each new system in the UI only once it works. Reuse `Kpi`, `Donut`, `Meter` and the `.hero` band. Screenshot each section at 1440x900 with a seeded world before you finish.
 
 ## Switching to PostgreSQL
 

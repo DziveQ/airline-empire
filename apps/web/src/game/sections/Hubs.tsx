@@ -1,6 +1,6 @@
 import { Building, Hammer } from 'lucide-react';
 import { useCommand, useGame, useView } from '../../api';
-import { money, num, pct } from '../../format';
+import { money, num, pct, hours } from '../../format';
 import { Card, PageHeader, Spinner, Badge, Bar2, ConfirmButton, KV, Stat } from '../../ui';
 import { AirportArt } from '../../art/AirportArt';
 
@@ -94,7 +94,7 @@ export function Hubs() {
                       </Badge>
                     ) : f.nextCost !== null && f.level < f.maxLevel ? (
                       <button className="btn-ghost btn-sm" disabled={cmd.pending} onClick={() => cmd.run({ type: 'base.upgrade', airport: b.airport, facility: f.id })}>
-                        Build {money(f.nextCost)} · {f.nextDays}d
+                        Build {money(f.nextCost)} · {hours(f.nextHours)}
                       </button>
                     ) : (
                       <span className="text-[11px] text-ink-4">{f.level >= f.maxLevel ? (b.isHub ? 'Max level' : 'Hub required') : ''}</span>

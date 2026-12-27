@@ -29,3 +29,12 @@ export class GameError extends Error {
 export function assert(cond: unknown, message: string): asserts cond {
   if (!cond) throw new GameError(message);
 }
+
+/** "45 min", "6 h", "2 d 4 h": a readable duration from hours. */
+export function fmtHours(hours: number): string {
+  if (hours < 1) return `${Math.round(hours * 60)} min`;
+  if (hours < 24) return `${Math.round(hours)} h`;
+  const d = Math.floor(hours / 24);
+  const h = Math.round(hours - d * 24);
+  return h ? `${d} d ${h} h` : `${d} d`;
+}

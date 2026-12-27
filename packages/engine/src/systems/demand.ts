@@ -12,7 +12,7 @@ import { AIRPORTS, type AirportStatic } from '../data/airports';
 import { COUNTRIES } from '../data/countries';
 import { MODELS, type AircraftCategory } from '../data/aircraft';
 import { haversineKm, clamp } from '../core/util';
-import { toDate, MINUTES_PER_WEEK, HOURS_PER_DAY, dayOf } from '../core/time';
+import { toDate, MINUTES_PER_WEEK, HOURS_PER_DAY, dayOf, tickToMs } from '../core/time';
 import { cents, type Cents } from '../core/money';
 import { getModifiers, hasCapability } from './modifiers';
 import { blockMinutes, rotationTiming, timeOfDayWeight } from './schedule';
@@ -141,7 +141,7 @@ export function dayDemand(state: WorldState, pb: PairBase, tick: number | 'avera
   let bus = macro;
   let lei = macro * apB.tourismBoost;
   if (tick !== 'average') {
-    const date = toDate(tick, state.startYear);
+    const date = toDate(tick, state.epochDay);
     const peak = B.hemisphere === 1 ? 6 : 0;
     const amp = clamp(0.12 + 0.12 * (B.tourism - 1), 0.05, 0.3);
     lei *= (1 + amp * Math.cos((2 * Math.PI * (date.month - peak)) / 12)) * LEI_WEEKDAY[date.weekday];
@@ -380,6 +380,7 @@ export function buildFlightsToday(state: WorldState): FlightInstance[] {
         if (Math.floor(m / 1440) !== dow) continue;
         const minuteInDay = m - dow * 1440;
         const depTick = dayStart + Math.floor(minuteInDay / 60);
+        const std = tickToMs(dayStart, state.epochDay) + minuteInDay * 60_000;
         flights.push({
           id: `${ac.id}.${rot.id}.${dir}.${day}`,
           companyId: c.id,
@@ -401,12 +402,16 @@ export function buildFlightsToday(state: WorldState): FlightInstance[] {
           ancillary: 0,
           status: 'scheduled',
           delayMin: 0,
+          std,
+          sta: std + t.block * 60_000,
+          phase: 'scheduled',
+          times: {},
           // dir encoded in id
         });
       }
     }
   }
-  flights.sort((a, b) => a.depTick - b.depTick || (a.id < b.id ? -1 : 1));
+  flights.sort((a, b) => a.std - b.std || (a.id < b.id ? -1 : 1));
   return flights;
 }
 

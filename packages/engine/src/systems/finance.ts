@@ -367,7 +367,7 @@ export function closeMonth(state: WorldState, c: Company, absDay: number): void 
   const acc = c.monthAcc;
   const debt = Object.values(state.loans).filter((l) => l.companyId === c.id).reduce((s, l) => s + l.outstanding, 0);
   const m: MonthFinance = {
-    month: monthIndexOfDay(absDay - 1),
+    month: monthIndexOfDay(absDay - 1, state.epochDay),
     revenue: revenueOf(acc),
     expenses: expensesOf(acc),
     operatingProfit: operatingProfitOf(acc),

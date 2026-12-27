@@ -34,11 +34,11 @@ export function Toaster() {
     };
   }, []);
   return (
-    <div className="fixed bottom-[28px] right-2 z-[100] flex flex-col gap-1 max-w-sm">
+    <div className="fixed bottom-[46px] right-3 z-[100] flex flex-col gap-1.5 max-w-sm">
       {list.map((t) => (
         <div
           key={t.id}
-          className={`border border-l-4 px-2 py-1.5 text-sm bg-field text-ink ${
+          className={`glass window-in !rounded-[10px] border-l-4 px-3 py-2 text-sm text-ink ${
             t.tone === 'good' ? 'border-good-line border-l-good' : t.tone === 'bad' ? 'border-bad-line border-l-bad' : 'border-line-3 border-l-accent'
           }`}
         >

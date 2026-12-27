@@ -1,11 +1,29 @@
 @import 'tailwindcss';
 
 /*
- * Airline Empire theme: a calm, modern operations console.
- * Deep navy navigation, white panels on a cool grey workspace, IBM Plex type,
- * modest radii and hairline borders. One accent color; signal colors only
- * for status. No gradients, glass or glow.
+ * Airline Empire theme: a full-screen PC strategy game.
+ * The world map is a persistent full-bleed layer; HUD modules, the sidebar,
+ * floating panels and in-game windows sit above it as dark translucent
+ * glass with thin light borders and deep soft shadows. Blue marks selection
+ * and primary actions; green profit; amber warnings; red loss or urgency;
+ * cyan live flights. A faint purple ambient glow gives depth.
  */
+:root {
+  --g-bg: #08090d;
+  --g-panel: rgba(18, 20, 27, 0.88);
+  --g-raised: #1b1e27;
+  --g-border: rgba(255, 255, 255, 0.08);
+  --g-text: #f2f4f8;
+  --g-muted: #8d94a5;
+  --g-primary: #1f6bff;
+  --g-green: #22c58b;
+  --g-amber: #f5b63f;
+  --g-red: #f0524f;
+  --g-glow: #5b2bd9;
+  --g-shadow: 0 18px 48px -12px rgb(0 0 0 / 0.65), 0 2px 6px rgb(0 0 0 / 0.35);
+  color-scheme: dark;
+}
+
 @theme {
   --font-sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', Consolas, monospace;
@@ -25,57 +43,61 @@
   --text-2xl: 21px;
   --text-2xl--line-height: 27px;
 
-  /* Workspace: warm white surfaces on a light stone background */
-  --color-ws: #efeee9;
-  --color-panel: #fdfdfb;
-  --color-field: #ffffff;
-  --color-head: #f6f5f1;
-  --color-hover: #f1f4f8;
-  --color-sel: #e3ecf7;
-  --color-line: #dcd9d1;
-  --color-line-2: #e9e7e1;
-  --color-line-3: #b9b5ab;
+  /* Surfaces: near-black with raised charcoal layers */
+  --color-ws: #08090d;
+  --color-panel: #12141b;
+  --color-field: #0d0f14;
+  --color-head: #171a22;
+  --color-hover: #1d2029;
+  --color-sel: #15254a;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-line-2: rgb(255 255 255 / 0.06);
+  --color-line-3: rgb(255 255 255 / 0.18);
+  --color-raised: #1b1e27;
 
   /* Text */
-  --color-ink: #121820;
-  --color-ink-2: #333c48;
-  --color-ink-3: #5d6672;
-  --color-ink-4: #8a919b;
+  --color-ink: #f2f4f8;
+  --color-ink-2: #c8cdd8;
+  --color-ink-3: #8d94a5;
+  --color-ink-4: #697083;
 
-  /* Brand: deep navy (top bar, heroes) */
-  --color-navy: #0e2643;
-  --color-navy-2: #143257;
-  --color-navy-line: #23426b;
-  --color-navy-text: #c9d6e6;
-  --color-navy-dim: #8aa0bb;
+  /* Bands and heroes (kept as names for existing markup) */
+  --color-navy: #0e1017;
+  --color-navy-2: #161922;
+  --color-navy-line: rgb(255 255 255 / 0.1);
+  --color-navy-text: #c8cdd8;
+  --color-navy-dim: #8d94a5;
+  --color-navy-3: #0a0b10;
+  --color-steel: #5d6a85;
 
-  /* Navigation: dark charcoal */
-  --color-side: #16191e;
-  --color-side-2: #101215;
-  --color-side-line: #262a31;
-  --color-side-hover: #1f2329;
-  --color-side-active: #262c35;
-  --color-side-text: #c3c8cf;
-  --color-side-dim: #7b838e;
+  /* Navigation */
+  --color-side: #0f1117;
+  --color-side-2: #0a0b10;
+  --color-side-line: rgb(255 255 255 / 0.07);
+  --color-side-hover: rgb(255 255 255 / 0.06);
+  --color-side-active: #1f6bff;
+  --color-side-text: #c8cdd8;
+  --color-side-dim: #697083;
 
-  /* Interactive: muted aviation blue */
-  --color-accent: #2a66ad;
-  --color-accent-strong: #1f528f;
-  /* Flight paths and live operations */
-  --color-flight: #12a4b6;
-  --color-flight-bg: #e0f4f6;
-  --color-gold: #d4a843;
+  /* Interactive: primary blue */
+  --color-accent: #1f6bff;
+  --color-accent-strong: #1857d6;
+  /* Live flights */
+  --color-flight: #3fd3e3;
+  --color-flight-bg: rgb(63 211 227 / 0.12);
+  --color-gold: #f5b63f;
+  --color-glow: #5b2bd9;
 
   /* Signals */
-  --color-good: #1c7c4a;
-  --color-good-bg: #e4f2ea;
-  --color-good-line: #a6d4b8;
-  --color-bad: #c0392b;
-  --color-bad-bg: #fae8e5;
-  --color-bad-line: #edb2aa;
-  --color-warn: #a86400;
-  --color-warn-bg: #fcf0d9;
-  --color-warn-line: #e9c987;
+  --color-good: #22c58b;
+  --color-good-bg: rgb(34 197 139 / 0.13);
+  --color-good-line: rgb(34 197 139 / 0.38);
+  --color-bad: #f0524f;
+  --color-bad-bg: rgb(240 82 79 / 0.13);
+  --color-bad-line: rgb(240 82 79 / 0.4);
+  --color-warn: #f5b63f;
+  --color-warn-bg: rgb(245 182 63 / 0.12);
+  --color-warn-line: rgb(245 182 63 / 0.38);
 }
 
 html,
@@ -85,7 +107,7 @@ body,
 }
 
 body {
-  @apply bg-ws text-ink text-sm antialiased;
+  @apply bg-ws text-ink text-sm antialiased overflow-hidden;
   font-feature-settings: 'tnum' 1;
 }
 
@@ -98,27 +120,69 @@ body {
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c6cdd7;
+  background: rgb(255 255 255 / 0.12);
   border: 2px solid transparent;
   border-radius: 8px;
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #a9b2bf;
+  background-color: rgb(255 255 255 / 0.22);
 }
 ::-webkit-scrollbar-track,
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 .side-scroll::-webkit-scrollbar-thumb {
-  background-color: #2b3a4d;
+  background-color: rgb(255 255 255 / 0.1);
 }
 
 @layer components {
   /* Panel */
   .card {
-    @apply bg-panel border border-line rounded-[8px];
-    box-shadow: 0 1px 2px rgb(16 24 40 / 0.04);
+    @apply bg-panel border border-line rounded-[10px];
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 28px -16px rgb(0 0 0 / 0.7);
+  }
+  /* Floating glass surface over the map (HUD modules, panels, windows) */
+  .glass {
+    background: var(--g-panel);
+    border: 1px solid var(--g-border);
+    border-radius: 12px;
+    box-shadow: var(--g-shadow);
+    backdrop-filter: blur(10px) saturate(1.15);
+    -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  }
+  /* Interactive control on glass */
+  .hud-btn {
+    @apply inline-flex items-center justify-center gap-1.5 h-[30px] min-w-[32px] px-2 rounded-[7px] text-sm font-medium whitespace-nowrap text-ink-2 cursor-pointer select-none transition-[background-color,color,transform] duration-100 hover:bg-white/8 hover:text-white active:scale-[0.96] active:bg-white/12 disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent;
+  }
+  .hud-btn:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--g-primary) 60%, transparent);
+    outline-offset: 1px;
+  }
+  .hud-btn-on {
+    @apply bg-accent text-white hover:bg-accent hover:text-white;
+  }
+  /* Dark operations panel (boards, live modules) */
+  .panel-dark {
+    @apply bg-navy border border-navy-line rounded-[8px] text-navy-text;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 10px 24px -14px rgb(5 15 30 / 0.55);
+  }
+  .panel-dark .card-h {
+    @apply border-navy-line text-white;
+  }
+  /* Legibility scrims over photographs */
+  .scrim-l {
+    background: linear-gradient(90deg, rgb(8 22 40 / 0.94) 0%, rgb(8 22 40 / 0.78) 38%, rgb(8 22 40 / 0.18) 100%);
+  }
+  .scrim-b {
+    background: linear-gradient(0deg, rgb(6 16 30 / 0.9) 0%, rgb(6 16 30 / 0.45) 45%, rgb(6 16 30 / 0) 100%);
+  }
+  .scrim-full {
+    background: rgb(8 22 40 / 0.55);
+  }
+  /* Stat chip on a dark band */
+  .chip-dark {
+    @apply rounded-[6px] border border-white/12 bg-navy-3/70 px-3 py-1.5;
   }
   .card-h {
     @apply flex items-center justify-between gap-3 min-h-[36px] px-3 border-b border-line-2 text-sm font-semibold text-ink;
@@ -141,13 +205,13 @@ body {
   }
   .btn,
   .btn-ghost {
-    @apply bg-panel border-line text-ink-2 hover:bg-head hover:border-line-3 active:bg-line-2;
+    @apply bg-raised border-line text-ink-2 hover:bg-hover hover:border-line-3 hover:text-ink active:bg-head active:scale-[0.98];
   }
   .btn-primary {
-    @apply bg-accent border-accent text-white hover:bg-accent-strong hover:border-accent-strong active:bg-[#123d80];
+    @apply bg-accent border-accent text-white hover:bg-[#3a7dff] hover:border-[#3a7dff] active:bg-accent-strong active:scale-[0.98];
   }
   .btn-danger {
-    @apply bg-panel border-bad-line text-bad hover:bg-bad-bg;
+    @apply bg-raised border-bad-line text-bad hover:bg-bad-bg active:scale-[0.98];
   }
   .btn-sm {
     @apply h-[24px] px-2 text-xs rounded-[5px];
@@ -177,10 +241,10 @@ body {
 
   /* Selectable option row */
   .opt {
-    @apply block w-full text-left px-2.5 py-1.5 rounded-[6px] border border-line bg-panel cursor-pointer transition-colors hover:border-line-3;
+    @apply block w-full text-left px-2.5 py-1.5 rounded-[6px] border border-line bg-raised cursor-pointer transition-colors hover:border-line-3 hover:bg-hover;
   }
   .opt-on {
-    @apply border-accent bg-sel/60;
+    @apply border-accent bg-sel;
     box-shadow: inset 0 0 0 1px var(--color-accent);
   }
 
@@ -248,6 +312,71 @@ body {
   animation: fade-in 180ms ease-out;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .live-dot, .fade-in { animation: none; }
+/* Planned and active route lines flow towards the destination */
+@keyframes dash-flow {
+  to { stroke-dashoffset: var(--dash-to, -18); }
 }
+.dash-flow {
+  animation: dash-flow 1.1s linear infinite;
+}
+/* Expanding ring on hubs and live markers */
+@keyframes ping-ring {
+  0% { transform: scale(0.6); opacity: 0.9; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+.ping-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ping-ring 2.4s ease-out infinite;
+}
+/* News ticker */
+@keyframes ticker {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.ticker {
+  animation: ticker var(--ticker-duration, 90s) linear infinite;
+}
+.ticker:hover {
+  animation-play-state: paused;
+}
+
+/* In-game windows and panels open quickly */
+@keyframes window-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+.window-in {
+  animation: window-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* A changed HUD value flashes briefly */
+@keyframes flash-up {
+  0% { color: var(--g-green); text-shadow: 0 0 12px rgb(34 197 139 / 0.6); }
+  100% { text-shadow: none; }
+}
+@keyframes flash-down {
+  0% { color: var(--g-red); text-shadow: 0 0 12px rgb(240 82 79 / 0.6); }
+  100% { text-shadow: none; }
+}
+.flash-up { animation: flash-up 900ms ease-out; }
+.flash-down { animation: flash-down 900ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot, .fade-in, .dash-flow, .ping-ring, .ticker, .window-in, .flash-up, .flash-down { animation: none; }
+}
+
+/* Blue text needs a lighter tint to stay readable on dark surfaces */
+.text-accent {
+  color: #7aa8ff;
+}
+
+/*
+ * Square corners everywhere: panels, buttons, badges, inputs, thumbnails and
+ * tooltips (owner requirement). Only map dots and clock faces are round; both
+ * are SVG circles, which border-radius does not affect.
+ */
+*, *::before, *::after { border-radius: 0 !important; }
+/* Vendor pseudo-elements need their own rules: one unknown selector drops a whole list. */
+::-webkit-scrollbar-thumb { border-radius: 0 !important; }
+::-webkit-slider-thumb { border-radius: 0 !important; }
+::-moz-range-thumb { border-radius: 0 !important; }

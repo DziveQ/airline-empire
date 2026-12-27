@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useCommand, useGame, useView } from '../../api';
 import { money, num, pct } from '../../format';
-import { Card, PageHeader, Spinner, Empty, KV, Badge, Stat, Bar2 } from '../../ui';
+import { Card, Spinner, Empty, KV, Badge, Stat, Bar2, PageHero, HeroStat } from '../../ui';
+import { Photo, airportPhotoKey } from '../../art/Photo';
 import { AirportArt } from '../../art/AirportArt';
 import { AirlineLogo } from '../../art/AirlineLogo';
 import type { SectionProps } from '../Shell';
@@ -30,11 +31,38 @@ function AirportList() {
     [data, q, region, minSize, onlyMine],
   );
   if (!data) return <Spinner />;
+  const mine = data.filter((a) => a.isBase || a.ownRoutes > 0).sort((a, b) => Number(b.isBase) - Number(a.isBase) || b.ownRoutes - a.ownRoutes || b.size - a.size);
   return (
-    <div className="space-y-2">
-      <PageHeader title="Airports" subtitle={`${data.length} airports worldwide · capacity, fees, slots and demand drivers`} />
+    <div className="space-y-2.5">
+      <PageHero photo="airport_aerial" kicker="Airport directory" title="Airports" subtitle={`${data.length} airports in ${new Set(data.map((a) => a.countryName)).size} countries · capacity, fees, slots and demand drivers`}>
+        <HeroStat label="Your bases" value={data.filter((a) => a.isBase).length} />
+        <HeroStat label="Airports you serve" value={mine.length} />
+        <HeroStat label="Mega hubs" value={data.filter((a) => a.size === 5).length} sub="size class 5" />
+        <HeroStat label="Slot-constrained" value={data.filter((a) => a.slotUtilization > 0.9).length} sub="over 90% of slots used" tone="text-[#f2b54b]" />
+        <HeroStat label="Disrupted now" value={data.filter((a) => a.closed || a.strike || !a.open).length} sub="weather, strike or not open" />
+      </PageHero>
+      {mine.length > 0 && (
+        <div className="grid gap-2.5 grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          {mine.slice(0, 6).map((a) => (
+            <button key={a.code} onClick={() => goto('airports', a.code)} className="card overflow-hidden text-left cursor-pointer hover:border-line-3 group">
+              <Photo k={airportPhotoKey(a.code, a.size)} small credit={false} className="h-[96px]" imgClassName="transition-transform duration-500 group-hover:scale-[1.04]">
+                <div className="absolute inset-0 scrim-b" />
+                <div className="absolute left-2 top-2 z-[1] flex gap-1">{a.isBase ? <Badge tone="green">Base</Badge> : null}{a.closed || a.strike ? <Badge tone="amber">{a.closed ? 'Weather' : 'Strike'}</Badge> : null}</div>
+                <div className="absolute inset-x-2 bottom-1.5 z-[1] text-white">
+                  <div className="text-sm font-semibold leading-tight"><span className="font-mono">{a.code}</span> · {a.city}</div>
+                </div>
+              </Photo>
+              <div className="grid grid-cols-3 px-2 py-1.5 text-center text-[11px]">
+                <div><div className="font-semibold tabular-nums text-ink">{a.ownRoutes}</div><div className="text-ink-4">your routes</div></div>
+                <div><div className={`font-semibold tabular-nums ${a.slotUtilization > 0.9 ? 'text-bad' : 'text-ink'}`}>{pct(a.slotUtilization)}</div><div className="text-ink-4">slots</div></div>
+                <div><div className="font-semibold tabular-nums text-ink">${a.paxFee.toFixed(0)}</div><div className="text-ink-4">pax fee</div></div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
       <Card
-        bodyClass="overflow-x-auto max-h-[calc(100vh-150px)]"
+        bodyClass="overflow-x-auto max-h-[calc(100vh-260px)]"
         title={`${rows.length} shown`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -112,9 +140,10 @@ function AirportDetail({ code }: { code: string }) {
   if (!a) return <Spinner />;
   return (
     <div className="space-y-2">
-      <section className="hero">
-        <div className="grid lg:grid-cols-[1fr_1.2fr]">
-        <div className="relative p-4 lg:p-5 min-h-[210px] flex flex-col">
+      <Photo k={airportPhotoKey(a.code, a.size)} className="rounded-[10px] border border-navy-line text-white" position="center 55%">
+        <div className="absolute inset-0 scrim-l" />
+        <div className="relative z-[1] grid lg:grid-cols-[1fr_380px]">
+        <div className="relative p-4 lg:p-5 min-h-[230px] flex flex-col">
           <button className="self-start inline-flex items-center gap-1 text-xs text-navy-dim hover:text-white cursor-pointer mb-2" onClick={() => goto('airports')}>
             <ArrowLeft size={13} /> Airports
           </button>
@@ -129,8 +158,8 @@ function AirportDetail({ code }: { code: string }) {
             <span className="pill bg-white/10 text-white">{['', 'Small', 'Medium', 'Large', 'Major', 'Mega hub'][a.size]} airport</span>
             {a.isBase && <span className="pill bg-flight text-white">Your base</span>}
             {!a.open && <span className="pill bg-bad text-white">Not yet open</span>}
-            {a.closed && <span className="pill bg-[#f2b54b] text-navy">Weather closure</span>}
-            {a.strike && <span className="pill bg-[#f2b54b] text-navy">Strike</span>}
+            {a.closed && <span className="pill bg-warn text-black">Weather closure</span>}
+            {a.strike && <span className="pill bg-warn text-black">Strike</span>}
           </div>
           <div className="mt-auto pt-3 flex flex-wrap gap-1.5">
             <button className="btn-primary btn-sm" onClick={() => goto('routes', `new:${a.code}`)}>
@@ -141,12 +170,15 @@ function AirportDetail({ code }: { code: string }) {
             </button>
           </div>
         </div>
-        <div className="relative min-h-[210px] border-t lg:border-t-0 lg:border-l border-navy-line overflow-hidden">
-          <AirportArt code={a.code} size={a.size} runwayM={a.runwayM} dark className="absolute inset-0 w-full h-full" />
-          <div className="absolute right-2 bottom-1.5 rounded-[4px] bg-navy/80 px-1.5 py-0.5 text-[10px] text-navy-text">Schematic layout · longest runway {num(a.runwayM)} m</div>
+        <div className="hidden lg:flex items-end justify-end p-4">
+          <div className="relative h-[170px] w-full overflow-hidden rounded-[8px] border border-white/15 bg-navy">
+            <AirportArt code={a.code} size={a.size} runwayM={a.runwayM} dark className="absolute inset-0 w-full h-full" />
+            <div className="absolute left-2 bottom-1.5 rounded-[4px] bg-navy/80 px-1.5 py-0.5 text-[10px] text-navy-text">Schematic layout · longest runway {num(a.runwayM)} m</div>
+          </div>
         </div>
         </div>
-      </section>
+        <span className="absolute right-4 top-2 z-[1] text-[10px] text-white/60">Representative photo, not this airport</span>
+      </Photo>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
         <Stat label="Gates" value={a.gates} sub={`Size class ${a.size} of 5`} />
         <Stat label="Catchment" value={`${num(a.pop, 1)}M`} sub={`Tourism ${pct(a.tourism)} · Business ${pct(a.business)}`} />

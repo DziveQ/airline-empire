@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { createWorld, addHumanCompany, populateAI, finalizeWorld, executeCommand, estimateRoute, views, GameError, type Command } from '@ae/engine';
 import { prisma } from './db';
 import { createSession, hashPassword, requireUser, verifyPassword } from './auth';
-import { registry, SPEEDS, type Speed, type WorldRuntime, type ServerEvent } from './runtime';
+import { registry, type WorldRuntime, type ServerEvent } from './runtime';
 import { commandSchema } from './commandSchema';
 import { newCursor, saveWorld } from './persistence';
 
@@ -36,13 +36,6 @@ const estimateBody = z.object({
   routeId: z.string().optional(),
 });
 
-const control = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('pause') }),
-  z.object({ action: z.literal('resume') }),
-  z.object({ action: z.literal('speed'), speed: z.number().refine((s) => (SPEEDS as readonly number[]).includes(s)) }),
-  z.object({ action: z.literal('advanceDay') }),
-]);
-
 function bad(reply: FastifyReply, error: string, code = 400) {
   return reply.code(code).send({ error });
 }
@@ -70,6 +63,8 @@ async function access(req: FastifyRequest, reply: FastifyReply): Promise<{ rt: W
     bad(reply, 'You have no company in this world.', 403);
     return null;
   }
+  // Every request sees the world as of the wall clock.
+  rt.catchUp();
   return { rt, companyId: company.id, isCreator: world.creatorId === req.user.id };
 }
 
@@ -97,6 +92,7 @@ const VIEWS: Record<string, { fn: ViewFn; arg?: 'id' | 'limit' }> = {
   missions: { fn: views.missions as ViewFn },
   alliances: { fn: views.alliances as ViewFn },
   operations: { fn: views.operations as ViewFn },
+  flight: { fn: views.flightDetail as ViewFn, arg: 'id' },
 };
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {
@@ -157,7 +153,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     const seed = g.seed ?? randomInt(1, 2 ** 31 - 1);
     let state;
     try {
-      state = createWorld({ id: worldId, name: g.worldName || `${g.company.name} World`, seed, difficulty: g.difficulty });
+      state = createWorld({ id: worldId, name: g.worldName || `${g.company.name} World`, seed, difficulty: g.difficulty, nowMs: Date.now() });
       addHumanCompany(state, { ...g.company, ownerUserId: req.user.id });
       populateAI(state, g.company.hqAirport);
       finalizeWorld(state);
@@ -186,7 +182,9 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     const a = await access(req, reply);
     if (!a) return;
     const { rt, companyId, isCreator } = a;
-    return { companyId, isCreator, paused: rt.paused, speed: rt.speed, clock: views.clock(rt.state), header: views.companyHeader(rt.state, companyId), economy: views.economy(rt.state) };
+    rt.seen(companyId);
+    const away = rt.takeAwayReport(companyId);
+    return { companyId, isCreator, now: Date.now(), broken: rt.broken, away, clock: views.clock(rt.state), header: views.companyHeader(rt.state, companyId), economy: views.economy(rt.state) };
   });
 
   app.get('/api/worlds/:id/view/:name', { preHandler: requireUser }, async (req, reply) => {
@@ -238,30 +236,6 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post('/api/worlds/:id/control', { preHandler: requireUser }, async (req, reply) => {
-    const a = await access(req, reply);
-    if (!a) return;
-    if (!a.isCreator) return bad(reply, 'Only the world host controls time.', 403);
-    const p = control.safeParse(req.body);
-    if (!p.success) return bad(reply, zodMessage(p.error));
-    const { rt } = a;
-    switch (p.data.action) {
-      case 'pause':
-        rt.setPaused(true);
-        break;
-      case 'resume':
-        rt.setPaused(false);
-        break;
-      case 'speed':
-        rt.setSpeed(p.data.speed as Speed);
-        break;
-      case 'advanceDay':
-        rt.advanceDay();
-        break;
-    }
-    return { paused: rt.paused, speed: rt.speed, clock: views.clock(rt.state) };
-  });
-
   app.post('/api/worlds/:id/save', { preHandler: requireUser }, async (req, reply) => {
     const a = await access(req, reply);
     if (!a) return;
@@ -279,7 +253,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     const send = (e: ServerEvent) => res.write(`data: ${JSON.stringify(e)}\n\n`);
     send(rt.tickEvent());
-    const unsubscribe = rt.subscribe(send);
+    const unsubscribe = rt.subscribe(send, a.companyId);
     const ping = setInterval(() => res.write(': ping\n\n'), 15_000);
     // The response (not the request) closes when the client disconnects.
     res.on('close', () => {

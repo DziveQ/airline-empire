@@ -1,6 +1,6 @@
 import { Check, Hammer } from 'lucide-react';
 import { useCommand, useView } from '../../api';
-import { money, num } from '../../format';
+import { money, num, hours } from '../../format';
 import { Card, PageHeader, Spinner, Badge } from '../../ui';
 
 function effectText(effects: Record<string, number> | null | undefined): string {
@@ -50,7 +50,7 @@ export function Upgrades() {
                   <Badge tone="green">Complete</Badge>
                 ) : (
                   <button className="btn-primary btn-sm" disabled={cmd.pending} onClick={() => cmd.run({ type: 'upgrade.buy', upgradeId: u.id })}>
-                    Buy Lv {u.level + 1} · {money(u.nextCost)} · {u.nextDays}d · ${num(u.nextUpkeepK)}K/mo
+                    Buy Lv {u.level + 1} · {money(u.nextCost)} · {hours(u.nextHours)} · ${num(u.nextUpkeepK)}K/mo
                   </button>
                 )}
               </div>

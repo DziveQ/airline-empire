@@ -5,18 +5,20 @@ import { E, days, fleetOf, flyAmsBcn, hasOverlap, newGame } from './helpers';
 describe('time progression', () => {
   it('one tick is one hour and 24 ticks advance the calendar by one day', () => {
     const { w } = newGame();
-    const c0 = E.toDate(w.tick, w.startYear);
+    const t0 = w.tick;
+    const c0 = E.toDate(w.tick, w.epochDay);
     E.advance(w, 24);
-    const c1 = E.toDate(w.tick, w.startYear);
-    expect(w.tick).toBe(24);
+    const c1 = E.toDate(w.tick, w.epochDay);
+    expect(w.tick).toBe(t0 + 24);
     expect(c1.absDay).toBe(c0.absDay + 1);
     expect(c1.hour).toBe(c0.hour);
   });
 
   it('a year has 365 days and closes 12 months', () => {
     const { w, p } = newGame();
+    const y0 = E.toDate(w.tick, w.epochDay).year;
     days(w, 365);
-    expect(E.toDate(w.tick, w.startYear).year).toBe(w.startYear + 1);
+    expect(E.toDate(w.tick, w.epochDay).year).toBe(y0 + 1);
     expect(p.months.length).toBeGreaterThanOrEqual(12);
     expect(p.history.length).toBeGreaterThanOrEqual(300);
   });
