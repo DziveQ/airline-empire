@@ -5,6 +5,7 @@ import { cents, annuityPayment, type Cents } from '../core/money';
 import { dayOf } from '../core/time';
 import { nextRandom, randInt, pick } from '../core/rng';
 import { getModifiers } from './modifiers';
+import { CHECK_INTERVALS } from '../data/maintenance';
 import { clamp } from '../core/util';
 
 export const LIFE_YEARS = 25;
@@ -143,8 +144,11 @@ export function refreshUsedMarket(state: WorldState): void {
 }
 
 /** C-check due: every 6000 FH or 24 months. */
+/** C-check due soon (90% of its interval by hours, cycles or calendar; see data/maintenance.ts). */
 export function cCheckDue(state: WorldState, ac: Aircraft): boolean {
-  return ac.hoursSinceC >= 6000 || today(state) - ac.lastCDay >= 730;
+  const iv = CHECK_INTERVALS.C[MODELS[ac.modelId].category];
+  const last = ac.lastCAt ?? state.now - (today(state) - ac.lastCDay) * 86_400_000;
+  return Math.max(ac.hoursSinceC / iv.fh, (ac.cyclesSinceC ?? 0) / iv.fc, (state.now - last) / 86_400_000 / iv.days) >= 0.9;
 }
 
 export function cCheckCost(state: WorldState, ac: Aircraft): Cents {

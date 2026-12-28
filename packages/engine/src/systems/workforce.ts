@@ -12,9 +12,12 @@ import { randInt, pick, nextRandom } from '../core/rng';
 import { dayOf } from '../core/time';
 import { book } from './ledger';
 import { getModifiers } from './modifiers';
-import { weeklyBlockHours } from './schedule';
+import { weeklyBlockHours, blockMinutes } from './schedule';
 
-export const CATEGORIES: WorkforceCategory[] = ['pilots', 'firstOfficers', 'cabinCrew', 'engineers', 'groundStaff', 'operations', 'finance', 'marketing'];
+export const CATEGORIES: WorkforceCategory[] = ['pilots', 'firstOfficers', 'cabinCrew', 'engineers', 'groundStaff', 'operations', 'finance', 'marketing', 'dispatchers', 'crewPlanners', 'mxControllers'];
+
+/** Operations control desks and the staff category behind each. */
+export const DESK_STAFF = { dispatch: 'dispatchers', crew: 'crewPlanners', maintenance: 'mxControllers' } as const;
 
 export const CATEGORY_INFO: Record<WorkforceCategory, { label: string; salary: number; hireFee: number }> = {
   pilots: { label: 'Captains', salary: 180000, hireFee: 15000 },
@@ -25,6 +28,10 @@ export const CATEGORY_INFO: Record<WorkforceCategory, { label: string; salary: n
   operations: { label: 'Operations Managers', salary: 70000, hireFee: 4000 },
   finance: { label: 'Finance Staff', salary: 75000, hireFee: 4000 },
   marketing: { label: 'Marketing Staff', salary: 65000, hireFee: 4000 },
+  // Operations control desks (salaries are estimates).
+  dispatchers: { label: 'Dispatchers', salary: 65000, hireFee: 3000 },
+  crewPlanners: { label: 'Crew Planners', salary: 55000, hireFee: 3000 },
+  mxControllers: { label: 'Maintenance Controllers', salary: 80000, hireFee: 4000 },
 };
 
 export const TRAINING_COST_PER_HEAD_DAY = [0, 8, 18, 35];
@@ -57,7 +64,15 @@ export function requirements(state: WorldState, c: Company): Requirements {
     aircraft++;
     const m = MODELS[ac.modelId];
     const h = weeklyBlockHours(state, c, ac);
-    const cr = (h / 17) * (1 - mods.crewEfficiency);
+    // Long sectors need augmented crews: 3 pilots beyond about 11.5 h block, 4 beyond 15.5 h (data/crew.ts).
+    let aug = 1;
+    for (const rot of ac.rotations) {
+      const route = state.routes[rot.routeId];
+      if (!route) continue;
+      const blk = blockMinutes(route.distanceKm, m, route.origin, route.destination);
+      aug = Math.max(aug, blk > 930 ? 2 : blk > 690 ? 1.5 : 1);
+    }
+    const cr = (h / 17) * aug * (1 - mods.crewEfficiency);
     crews += cr;
     if (!m.freighter) cabin += cr * Math.max(1, Math.ceil((ac.config.F + ac.config.J + ac.config.Y) / 50));
     engineers += m.category === 'widebody' || m.category === 'jumbo' ? 1.0 : m.category === 'turboprop' ? 0.4 : 0.6;
@@ -74,6 +89,11 @@ export function requirements(state: WorldState, c: Company): Requirements {
     operations: Math.ceil(2 + 0.3 * aircraft),
     finance: Math.ceil(2 + 0.15 * aircraft + 0.5 * bases),
     marketing: Math.ceil(1 + 0.12 * aircraft + 0.05 * routes),
+    // Operations control desks (game estimates): one dispatcher per 25 daily departures,
+    // one crew planner per 40 crew pairs, one maintenance controller per 12 aircraft.
+    dispatchers: aircraft ? Math.max(1, Math.ceil((2 * baseDepartures) / 7 / 25)) : 0,
+    crewPlanners: aircraft ? Math.max(1, Math.ceil(crews / 40)) : 0,
+    mxControllers: aircraft ? Math.max(1, Math.ceil(aircraft / 12)) : 0,
   };
 }
 
@@ -84,10 +104,9 @@ function coverage(w: Workforce, req: number): number {
 
 export function computeOps(state: WorldState, c: Company, req: Requirements): OpsFactors {
   const w = c.workforce;
-  const pilotCov = Math.min(coverage(w.pilots, req.pilots), coverage(w.firstOfficers, req.firstOfficers));
   const cabinCov = coverage(w.cabinCrew, req.cabinCrew);
-  const crewCov = Math.min(pilotCov, cabinCov);
-  const crewCancelRate = crewCov >= 0.92 ? 0 : clamp((0.92 - crewCov) * 1.1, 0, 0.95);
+  // Pilots are rostered pair by pair (systems/crew.ts); cabin crew still work as a pool.
+  const crewCancelRate = cabinCov >= 0.92 ? 0 : clamp((0.92 - cabinCov) * 1.1, 0, 0.95);
   const fatigue = (w.pilots.fatigue + w.firstOfficers.fatigue + w.cabinCrew.fatigue) / 3;
   const opsCov = coverage(w.operations, req.operations);
   const groundCov = coverage(w.groundStaff, req.groundStaff);

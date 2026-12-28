@@ -33,10 +33,12 @@ export const TIMING = {
   transferHours: 6,
   /** Heavy (C) check downtime before modifiers. Game pacing; real checks take 1-4 weeks. */
   cCheckHours: { narrowbody: 24, widebody: 36, minimum: 8 },
-  /** Grounding after an in-service technical failure (estimate of a typical AOG). */
-  breakdownHours: [6, 36] as [number, number],
+  /** A-check downtime: one night shift (estimate of a typical overnight A-check). */
+  aCheckHours: 8,
+  /** Pilot type rating course when crew planners move a crew pair to another type. Game pacing; a real course takes 4-8 weeks. */
+  typeRatingHours: 48,
   /** Hiring lead time by staff category, in days (pipeline is processed daily). Game pacing. */
-  hireDays: { pilots: 3, firstOfficers: 2, cabinCrew: 1, engineers: 2, groundStaff: 1, operations: 1, finance: 1, marketing: 1 } as Record<string, number>,
+  hireDays: { pilots: 3, firstOfficers: 2, cabinCrew: 1, engineers: 2, groundStaff: 1, operations: 1, finance: 1, marketing: 1, dispatchers: 1, crewPlanners: 1, mxControllers: 1 } as Record<string, number>,
   /** First officer to captain upgrade training, in days. Game pacing. */
   promotionDays: 3,
   /** Away time after which the player gets a "While you were away" report. */

@@ -14,7 +14,7 @@ export type LedgerCategory =
   | 'ticketRevenue' | 'cargoRevenue' | 'ancillaryRevenue' | 'otherIncome'
   | 'fuel' | 'airportFees' | 'navigation' | 'handling' | 'catering' | 'maintenance' | 'distribution'
   | 'salaries' | 'training' | 'leases' | 'insurance' | 'marketing' | 'research'
-  | 'infrastructure' | 'administration' | 'carbon' | 'compensation' | 'interest'
+  | 'infrastructure' | 'administration' | 'carbon' | 'compensation' | 'crewTravel' | 'interest'
   | 'depreciation' | 'tax' | 'assetSales' | 'otherExpense';
 
 export const REVENUE_CATEGORIES: LedgerCategory[] = ['ticketRevenue', 'cargoRevenue', 'ancillaryRevenue', 'otherIncome'];
@@ -174,8 +174,11 @@ export interface WorldState {
 export interface QueuedEvent {
   at: number;
   seq: number;
-  kind: 'hour' | 'flight' | 'work';
+  kind: 'hour' | 'flight' | 'work' | 'issue';
   flightId?: string;
+  /** Operations decision that times out ('issue' events). */
+  issueId?: string;
+  companyId?: string;
   /** Aircraft for 'work' (hangar modification) events. */
   aircraftId?: string;
   phase?: FlightEventPhase;
@@ -247,7 +250,7 @@ export interface MissionBoard {
 
 // ------------------------------------------------------------------ Company
 
-export type WorkforceCategory = 'pilots' | 'firstOfficers' | 'cabinCrew' | 'engineers' | 'groundStaff' | 'operations' | 'finance' | 'marketing';
+export type WorkforceCategory = 'pilots' | 'firstOfficers' | 'cabinCrew' | 'engineers' | 'groundStaff' | 'operations' | 'finance' | 'marketing' | 'dispatchers' | 'crewPlanners' | 'mxControllers';
 
 export interface Workforce {
   headcount: number;
@@ -438,6 +441,115 @@ export interface Company {
   allianceId: string | null;
   /** May not join an alliance before this day. */
   allianceCooldownDay: number;
+  /** Cockpit crew pairs with duty and rest state (absent before v6). */
+  crew?: CrewTeam[];
+  /** Operations control policies (absent before v6). */
+  opsPolicy?: OpsPolicy;
+  /** Open and recent operations decisions (absent before v6). */
+  issues?: OpsIssue[];
+}
+
+/**
+ * A cockpit crew pair (captain and first officer) on one type rating. Pairs
+ * carry their duty and rest state so duty limits, rest, standby and
+ * positioning can be enforced flight by flight.
+ */
+export interface CrewTeam {
+  id: string;
+  /** Home base airport. */
+  base: string;
+  /** Type rating (data/crew.ts). */
+  rating: string;
+  /** Airport where the pair is, or is heading to. */
+  loc: string;
+  status: 'line' | 'standby' | 'training' | 'off';
+  /** Not available before this time (training, sickness, positioning), UTC ms. */
+  freeAt: number;
+  /** Current or last duty: report time and end (last on-block plus post-flight duty), UTC ms; 0 = none yet. */
+  dutyStart: number;
+  dutyEnd: number;
+  /** Airport where the current duty started (its local time sets the duty limit). */
+  dutyFrom: string;
+  sectors: number;
+  /** Pilots on the flights of this duty (3 or 4 = augmented). */
+  pilots: number;
+  /** Commander's discretion used in this duty, minutes. */
+  discretionMin?: number;
+  aircraftId?: string;
+  /** Flight assigned and not yet on-block. */
+  flightId?: string;
+  /** Recent duties within 7 days: [start UTC ms, minutes]. */
+  recent: [number, number][];
+}
+
+export interface OpsPolicy {
+  /** Delays beyond this make staff look for another option or cancel (minutes). */
+  maxDelayMin: number;
+  /** When staff should leave the decision to the player. */
+  callMe: 'never' | 'major' | 'always';
+  /** Minutes the player has to decide before staff (or the duty officer) act. */
+  decisionWindowMin: number;
+  /** Share of crew pairs on standby at each base, percent. */
+  standbyPct: number;
+  allowSwap: boolean;
+  allowPositioning: boolean;
+  deferDefects: boolean;
+  commanderDiscretion: boolean;
+}
+
+export type OpsDesk = 'dispatch' | 'crew' | 'maintenance';
+export type IssueKind = 'crew' | 'aircraft' | 'defect' | 'curfew' | 'destination' | 'late';
+export type IssueOptionKey = 'delay' | 'swap' | 'standby' | 'position' | 'cancel' | 'divert' | 'defer' | 'fix' | 'discretion';
+
+export interface IssueOption {
+  key: IssueOptionKey;
+  label: string;
+  detail: string;
+  /** Estimated direct cost, cents (compensation, refunds, tickets, repairs). */
+  cost: Cents;
+  /** Expected departure delay, minutes. */
+  delayMin: number;
+  /** Departure not before this time (delay options), UTC ms. */
+  until?: number;
+  aircraftId?: string;
+  teamIds?: string[];
+  /** Alternate airport (divert options). */
+  airport?: string;
+  recommended?: boolean;
+}
+
+export interface OpsIssue {
+  id: string;
+  kind: IssueKind;
+  desk: OpsDesk;
+  flightId?: string;
+  aircraftId?: string;
+  defectId?: string;
+  title: string;
+  detail: string;
+  createdAt: number;
+  /** Staff or the duty officer act at this time unless the player has decided. */
+  decideBy: number;
+  /** Who is expected to decide. */
+  waiting: 'player' | 'staff';
+  options: IssueOption[];
+  /** Where the flight's lifecycle resumes after the decision, and the push-back time it was checked against. */
+  stage?: 'release' | 'turn' | 'board';
+  offBlock?: number;
+  resolved?: { key: IssueOptionKey; by: 'player' | 'staff' | 'rule'; at: number; text: string };
+}
+
+/** A technical defect in the tech log. */
+export interface Defect {
+  id: string;
+  /** Defect definition (data/maintenance.ts). */
+  code: string;
+  foundAt: number;
+  airport: string;
+  /** Deferred under the MEL until this time, UTC ms. Undefined = open (no-go, or not yet decided). */
+  dueAt?: number;
+  /** A deferral decision is pending; the aircraft is still prepared for its next flight meanwhile. */
+  pending?: boolean;
 }
 
 export interface OpsFactors {
@@ -498,8 +610,17 @@ export interface Aircraft {
   lastOnBlockAt?: number;
   /** Installed part modifications (ids from data/aircraftMods.ts). */
   mods?: string[];
-  /** Hangar work in progress. */
-  work?: { optionId: string; airport: string; startAt: number; doneAt: number };
+  /** Hangar work in progress: a modification, a scheduled check or a repair. */
+  work?: { kind?: 'mod' | 'check' | 'repair'; optionId: string; airport: string; startAt: number; doneAt: number; engineers?: number; third?: boolean };
+  /** Cycles since the last A and C checks, and when they were done (UTC ms); absent before v6. */
+  cyclesSinceA?: number;
+  cyclesSinceC?: number;
+  lastAAt?: number;
+  lastCAt?: number;
+  /** Last daily check, UTC ms. */
+  lastDailyAt?: number;
+  /** Open and deferred defects. */
+  defects?: Defect[];
   /** Engine equivalent flight hours since the last shop visit. */
   engineWearFH?: number;
   /** Landing gear cycles since overhaul. */
@@ -594,6 +715,15 @@ export interface FlightInstance {
   /** When the aircraft is ready to push back (doors closed), UTC ms. */
   readyAt?: number;
   offload?: { pax: number; cargoKg: number };
+  /** Crew pairs operating the flight and the number of pilots (3-4 = augmented). */
+  crew?: string[];
+  pilots?: number;
+  /** Open operations decision holding this flight. */
+  issueId?: string;
+  /** Landed (or planned to land) at this alternate instead of the destination. */
+  diverted?: string;
+  /** Departure held until this time by an operations decision (crew rest, repair, curfew). */
+  hold?: { until: number; code: string; label: string };
   /** Money for the completed flight (human airlines only). */
   result?: { revenue: Cents; costs: Record<string, Cents>; profit: Cents };
 }

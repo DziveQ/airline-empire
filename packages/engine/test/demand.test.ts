@@ -94,7 +94,7 @@ describe('staff gating', () => {
     expect(ac.rotations.length).toBe(7);
     const pilots = g.p.workforce.pilots.headcount;
     ok(g.w, g.p, { type: 'staff.fire', category: 'pilots', count: pilots });
-    expect(g.p.ops.crewCancelRate).toBeGreaterThan(0.8);
+    // Pilots are rostered pair by pair: with no captains there are no crew pairs after the next crew planning.
     const c0 = g.p.stats.cancelled;
     const f0 = g.p.stats.totalFlights;
     days(g.w, 7);

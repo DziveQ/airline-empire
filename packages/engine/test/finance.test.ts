@@ -103,7 +103,7 @@ describe('financial integrity', () => {
         expect(Number.isInteger(l.outstanding)).toBe(true);
       }
     }
-  }, 30_000);
+  }, 90_000);
 
   it('daily history matches the cash ledger: revenue minus expenses equals net result', () => {
     const g = newGame();

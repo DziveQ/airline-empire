@@ -1,6 +1,6 @@
 # Airline Empire - Development Status
 
-Last updated: 27 Dec 2026. Version 0.6 phase 2 (one complete flight: dispatch, fuel, weights, lifecycle, turnaround, money per flight). Phase 2 is done and waits for the owner's test; phases 3-7 are not started.
+Last updated: 28 Dec 2026. Version 0.6 phase 4 (crew, maintenance, disruption and staff automation) is done and waits for the owner's test; phases 5-7 are not started. Phase 4 is not committed yet.
 
 ## How to run
 
@@ -76,6 +76,17 @@ npm run dev
   - Takeovers (`systems/corporate.ts`): an AI airline that has been overdrawn for 3 days with no bank willing to lend, or that would otherwise be liquidated, can be bought by a healthy AI rival (not a cargo specialist) that can pay 30% of the target's book equity, absorb its cash position and keep a 60-day cash reserve, has at least 1.5 times the target's valuation, and stays at or below 80 aircraft combined. The buyer takes over aircraft, routes (duplicate airport pairs fold into its own route), bases, staff (weighted averages of skill, morale and pay), loans and cargo contracts. The target is marked `status: 'bankrupt'` with `acquiredBy`. Player airlines are never taken over. With the current balance AI airlines rarely run short of cash, so takeovers are rare until AI margins come down.
   - Fix: expired cargo offers could be shown and accepted. The cargo view now hides them and `cargo.accept` rejects them.
   - Fix: cancelled passengers were added to the satisfaction sum but not to the passenger count, so the daily average could exceed 100 and inflate satisfaction and service reputation. The count now includes them (`todayStats.cancelledPax`).
+- v0.6 phase 4, crew, maintenance, disruption and staff automation (save format v6):
+  - Crew (`systems/crew.ts`, data `data/crew.ts`): pilots fly as pairs (captain + first officer) with a home base, a type rating (A320 family, 737, E-Jet, A330 and so on), a location and a duty and rest clock. Pairs = 80% of the smaller of captains and first officers. Daily crew planning (`syncCrew`) spreads pairs over the fleet's bases and ratings, sends spare pairs on a type rating course (48 h, 30,000 USD a pilot, estimate) and keeps a policy share on standby. Slip crews are positioned at outstations at day start for return sectors the outbound crew cannot fly (tickets booked as 'crewTravel').
+  - Duty limits follow EASA ORO.FTL in simplified form: basic FDP table by local report time, minus 30 min per sector from the third, minimum 9 h; augmented crews (3 or 4 pilots) for long sectors with the class 1 (widebody) or class 3 limits, ULR to 20 h; rest at least the duty, 12 h at home, 10 h away; 60 duty hours in 7 days; report 60 min before departure, 30 min post-flight. Positioning as a passenger counts as duty. A pair stays with its aircraft while legal; crew control prefers pairs that can also fly the return from an outstation.
+  - At turnaround planning a legal pair is assigned. Sickness is rolled at report (1.2% a duty, estimate). No legal crew, a sick pilot or a delay that takes the crew over its limit raises a crew decision: commander's discretion (up to 2 h, 3 h augmented, once a duty), a rested or standby pair, a delay until a pair has rested (that pair is reserved), positioning a pair from a base, or cancel.
+  - Cabin crew are still a pool: the old crew-coverage cancel rate now uses cabin crew only.
+  - Maintenance (`systems/maintenance.ts`, data `data/maintenance.ts`): A and C checks by flight hours, cycles and calendar, whichever is first (A320 family A 750 FH / 750 FC / 120 days, C 7,500 FH / 5,000 FC / 2 years, rounded public figures; others estimates). Checks use the hangar slots and the `'work'` queue event from phase 3; with no own slot free a third-party MRO at airports of size 3 and up does it at 1.4x cost and 1.25x time. Maintenance controllers plan checks into ground time from 85% of the interval; without them a check starts only when due; at 110% the aircraft is grounded. A 60 min daily check is done in overnight ground time (or a short turn when it must, at 44 h).
+  - Tech-log defects (13 types, estimates) are rolled at on-block. Deferrable items (APU, one pack, weather radar, reverser, one brake, lavatory, IFE, oven) can be deferred under the MEL (category B 3 days, C 10, D 120) with real restrictions merged in `aircraftPerformance`: maximum level, landing and take-off distance, brake cooling, extra turnaround time, ground cost, no dispatch into thunderstorms, passenger satisfaction. No-go items (tyre, hydraulic leak, flight control computer, flap actuator, engine damage) ground the aircraft (AOG): parts are shipped (8 h) unless the airport is an own maintenance base or the part is cheap and stocked at a size 3+ airport; contract engineers arrive after a 2 h call-out when own engineers are short. An expired MEL item grounds the aircraft.
+  - Disruption (`data/disruption.ts`): night curfews at 14 airports (local time through Intl, `core/localtime.ts`) are enforced in schedule validation and live (curfew decision: delay past the curfew, operate to a curfew-free alternate, or cancel). Closed destinations at release raise a decision (delay until reopening, operate to an alternate, cancel). In-flight diversions to the dispatch alternate when the destination closes, or by chance in thunderstorms (12%) and low visibility at smaller airports (25%); passengers continue by bus or rebooked flights. Missed connections (by arrival delay; all when diverted) cost rebooking and satisfaction. Missed departure slots at congested airports add 10-45 min. EU261-style compensation and care as before, constants now in data. Delays carry to the aircraft's next flights (reactionary 93) and to its crew's duty.
+  - Operations control (`systems/ops.ts`): every disruption becomes an issue with options, each with an estimated cost and delay; the cheapest option allowed by the policy is the staff pick. The policy (`ops.policy`): maximum delay before cancelling, when to call the player (never, major, always), decision window, standby share, and switches for swaps, positioning, MEL deferral and commander's discretion. Three new staff categories run the desks: dispatchers, crew planners and maintenance controllers. Desk quality = skill x coverage; it sets response time (2-20 min) and the chance staff pick a worse option. If the player is asked and does not answer, staff decide; with nobody on the desk a cautious rule decides (standby, a delay within the limit, else cancel; defects are repaired). A queue event at the decision time guarantees that flights never stall offline. AI airlines decide through staff at once.
+  - Swap: staff can move a flight to an idle airworthy aircraft at the same airport with enough seats and a legal plan.
+  - The 6 h late-cancel stand-in from phase 2 is gone; the release breakdown roll is replaced by defects.
 - Progression: 62 research techs (new Human resources branch), 38 skills, 21 upgrades and 55 achievements.
 - Save upgrades: `STATE_VERSION` is 2 and `upgradeState()` fills new fields, so v1 saves keep loading.
 - AI competitors (8 airlines per world, 7 personalities) follow exactly the same commands and rules as the player:
@@ -154,6 +165,7 @@ npm run dev
   - Commercial (`commercial.test.ts`): product effects and refit cost, campaigns, missions, alliances, v1 save upgrade.
   - Flight operations (`flightops.test.ts`): fuel plan arithmetic and reserves, extra fuel adds burn, beyond-tank blocking, MZFW offload (cargo before passengers), take-off-weight limit, short runway, ETOPS (operator and type approval), full phase order and timestamps, cash moves by exactly the flight result at on-block, reactionary delay and task dependencies, ferry of a stranded aircraft, `flight.dispatch` validation and lock after release, v3 to v4 save migration.
   - Aircraft modifications (`mods.test.ts`): extra centre tanks add fuel and OEW and take hold space, two tanks make an out-of-range sector legal, the engine kit cuts burn, wear raises it and a shop visit restores it, the thrust rating shortens the take-off run and wears engines faster, brake fans and carbon brakes shorten brake cooling and the brakes task gates the doors, unmet requirements are listed and refused, install pays, grounds and completes on time, one hangar slot per aircraft, grounding cancels released flights, catch-up through a hangar job equals minute stepping, the parts view, v4 to v5 save upgrade.
+  - Phase 4 (`phase4.test.ts`, 22 tests): FDP table, sector reduction and local time, augmented crews, rest at home and away, 60 h in 7 days, crew stays with its aircraft, type ratings enforced, sick pilot brings a standby option, delay over the duty limit offers commander's discretion, A-check planned by controllers in a gap versus only when due, overdue check grounds, MEL deferral restrictions and expiry, AOG parts and contractor timing, third-party MRO check, player decision versus timeout to staff, player decision continues the flight, empty desk falls back to the rule, AI decides through staff, curfews in schedules and live, missed connections, 8 h catch-up equals minute stepping with decisions pending, v5 to v6 save upgrade.
   - Run tests from the repo root (`npm test` or `npx vitest run <file>`). Inside `packages/engine` vitest uses its 5 s default timeout and the long simulations fail falsely.
 - `apps/server/test`: snapshot round trip, newer-format guard, DB save and load with mirrors, command schema validation, password hashing.
 
@@ -166,6 +178,8 @@ All 8 planned phases have a working first version. The game is playable end to e
 3. Hire crew.
 4. Run time and watch flights, revenue and charts update live.
 5. Buy or lease aircraft, take loans, research and expand.
+
+v0.6 phase 4, checked in the browser at 1920x1080 and 1366x768 with a fresh airline: the new Operations Control section (Decisions, Crew, Maintenance, Desks & policy) renders from live state; the Flight Release dialog has a crew and restrictions box. Not checked visually: an open decision card with options (a fresh airline has no flights on its first day); the decision path is covered by tests. A 30-day AI simulation gives cancellation and delay rates close to phase 3 except long-haul airlines (see known bugs).
 
 v0.6 phase 3, verified on a world seeded 2 days in the past (headless Edge, 1920x1080 and 1366x768):
 - Fleet aircraft page has a "3D view and upgrades" button; the map flight inspector has one too.
@@ -188,6 +202,16 @@ Verified manually in the browser earlier:
 
 ## Known bugs and limitations
 
+- **Crew, maintenance and disruption (v0.6 phase 4)**:
+  - Simplified FTL: no split duty, no WOCL-specific rules, no extension planning, no 28-day or yearly limits, no days off pattern (an 80% availability factor stands in). A relief pilot takes a whole second pair.
+  - Slip crews are positioned at day start and assumed rested on arrival; tickets are charged but the positioning flight is not modelled.
+  - Long-haul AI airlines still cancel more than in phase 3 (about 15-25% in a 30-day run): scheduled blocks do not include winds, so westbound sectors often need an augmented crew that was not rostered. The slip-crew planner adds a 25% block margin (estimate) to soften this.
+  - Cabin crew are a pool, not rostered.
+  - Defect rates, repair times, part prices, MEL restrictions, desk salaries, desk requirements and response times are estimates ('e'). Curfew windows are rounded public figures.
+  - Old saves keep their schedules even when a rotation falls inside a curfew; such flights raise a curfew decision every day until the player retimes them. AI airlines also keep such rotations from old saves.
+  - No gear overhaul action yet; gear cycles still only show condition.
+  - Diverted aircraft continue the rotation from the alternate (ferry when needed); passengers are bussed or rebooked as a cost, not as flights.
+
 - **Aircraft upgrades (v0.6 phase 3)**:
   - Only the A320neo has a 3D model and upgrades. Other types show "No 3D model yet".
   - The model is a generic low-poly narrowbody ("Airplane" by Poly by Google, CC-BY 3.0), one level of detail, 193 KB. Its main gear is modelled slightly asymmetric; the volumes follow the model.
@@ -201,7 +225,6 @@ Verified manually in the browser earlier:
   - Performance data in `data/performance.ts` is rounded public figures from memory ('p') or estimates ('e'); none is verified against manufacturer documents yet.
   - Weather is a deterministic model (hash noise by airport and hour plus climate), not a real forecast. Winds use a simple jet-stream model.
   - The land mask (1 degree) and the 665-airport list decide ETOPS diversion gaps. Overland points are skipped because the airport list is incomplete there; some remote routes may be judged too leniently or too strictly. Example: A330neo JNB-SYD is blocked (ETOPS 180 approval, marked 'e').
-  - No crew duty limits yet (phase 4): a departure over 6 h late is cancelled as a stand-in.
   - No tankering, no cruise step climbs, no centre-of-gravity limits.
   - Scheduled block times now include airport taxi times and a 5 min schedule buffer. Saved schedules that were packed tightly at big hubs can overlap a little and produce reactionary delays.
   - Calibration: 14-day simulation with AI gives about 76% on-time departures (within 15 min) and 14 min average departure delay. Reactionary delay (IATA 93) is the largest cause, as in real operations.
@@ -260,7 +283,13 @@ Phase 3 summary (where things live):
 - Command `aircraft.modify`; view `aircraftParts`. Save format v5 (`mods` on every aircraft).
 - Web: `apps/web/src/three/specs/<model>.json` (GLB path, real length, credit, part volumes in model units), `three/specs.ts`, `three/AircraftScene.tsx` (lazy chunk, about 325 KB), `game/AircraftViewer.tsx` (window, part panel, countdown, volume editor). Open it anywhere with `openAircraft3D(aircraftId)`.
 
-Phase 4, "crew, maintenance, disruption and staff automation" (owner spec): agree the detailed scope with the owner first. Natural starting points from phase 3: a gear overhaul and A/C-check flow that reuses the hangar slots and the `'work'` event; crew duty limits replacing the 6 h late-cancel stand-in in `systems/flights.ts`.
+Phase 4 summary (where things live):
+- Data: `data/crew.ts` (`FTL`, `CREW_PLANNING`, `TYPE_RATING`), `data/maintenance.ts` (`CHECK_INTERVALS`, `CHECKS`, `MEL_DAYS`, `DEFECTS`, `REPAIRS`), `data/disruption.ts` (`CURFEWS`, `COMPENSATION`, `CONNECTIONS`, `SLOTS`, `DIVERSION`, `OPS_CONTROL`). Durations `aCheckHours` and `typeRatingHours` are in `data/timing.ts`.
+- Systems: `systems/crew.ts` (`findCrew` is pure; `assignTeams`, `crewOnBlock`, `releaseCrew`, `syncCrew`, `planSlipCrews`, `crewDaily` at day start), `systems/maintenance.ts` (`planMaintenance`, `startCheck`, `repairPlan`/`startRepair`, `airworthinessProblem`, `completeWork` for the `'work'` event), `systems/ops.ts` (`raiseIssue`, `resolveIssue`, `runIssueEvent` for the new `'issue'` queue event, costs, policy). `systems/flights.ts` owns the lifecycle hooks: `releaseFlight` (aircraft and destination checks), `planTurnaround` and `boardFlight` (`confirmDeparture`: curfew, delay limit, crew), the issue builders and `applyIssue` (registered in `issueHandlers`). A flight with an open issue has `f.issueId` and no pending event; `f.hold` holds a departure with a delay code.
+- Commands: `ops.decide`, `ops.policy`, `maintenance.check` (A or C, also behind `fleet.cCheck`), `maintenance.repair`. View: `opsControl`; `flightDetail` has `crew`, `hold`, `issue`, `diverted`, `restrictions`. Web: `game/sections/OpsControl.tsx` (`#/opscontrol`), alerts and a "Decision needed" toast through private warning news.
+- Save format v6: `migrateCrewAndMaintenance` in `world.ts` estimates check clocks from hours, forms crews and places slip crews.
+
+Phase 5, "cabin editor and galley" (owner spec): agree the detailed scope with the owner first. Open phase 4 follow-ups that may come first: winds in scheduled block times (long-haul crew cancellations), a gear overhaul action, rostered cabin crew.
 
 Other limits to know about:
 - Mission deadlines, campaign lengths, lease and loan terms and world events still count in real days or months.

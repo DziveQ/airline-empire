@@ -10,13 +10,13 @@ import { TECHS, UPGRADES, FACILITIES, facilityCost, type FacilityId } from '../d
 import { cents } from '../core/money';
 import { dayOf } from '../core/time';
 import { nextRandom, pick, randInt, chance } from '../core/rng';
-import { executeCommand, startCCheck, type Command } from '../commands';
+import { executeCommand, type Command } from '../commands';
 import { estimateRoute } from './estimate';
 import { pairBase, distanceBetween, referenceFares } from './demand';
 import { hasCapability } from './modifiers';
 import { balanceSheet, trailing, loanOffer } from './finance';
 import { requirements, CATEGORIES } from './workforce';
-import { leaseQuote, newPrice, cCheckDue, cCheckCost } from './fleet';
+import { leaseQuote, newPrice } from './fleet';
 import { LONG_HAUL_KM, weeklyBusyMinutes, weeklyCapMinutes } from './schedule';
 import { POSITIONING_PRICE } from './company';
 import { pushNews } from './ledger';
@@ -405,13 +405,6 @@ function investments(state: WorldState, c: Company): void {
   void day;
 }
 
-function maintenance(state: WorldState, c: Company): void {
-  for (const ac of Object.values(state.aircraft)) {
-    if (ac.companyId !== c.id || ac.status !== 'active') continue;
-    if (cCheckDue(state, ac) && c.cash > cCheckCost(state, ac)) startCCheck(state, c, ac);
-  }
-}
-
 function staffing(state: WorldState, c: Company): void {
   const req = requirements(state, c);
   let short = false;
@@ -431,7 +424,6 @@ export function aiDaily(state: WorldState, c: Company): void {
   const ai = c.ai;
   if (c.labor) executeCommand(state, c.id, { type: 'labor.respond', accept: c.cash > 0 && trailing(c, 30).operating > 0 });
   staffing(state, c);
-  maintenance(state, c);
   handleDistress(state, c);
   if (day % 7 === hashDay(c.id, 7)) adjustPrices(state, c);
   if (day - ai.lastReviewDay >= 14) {

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { FlightReleaseHost } from './FlightRelease';
 import { AircraftViewerHost } from './AircraftViewer';
 import {
-  LayoutDashboard, Globe2, Route as RouteIcon, Plane, Building2, Network, Users, Landmark, FlaskConical, Rocket, ShoppingCart, Swords, Package, Newspaper, BarChart3, Settings, Megaphone, Target, Handshake, ChevronLeft, ChevronDown, RadioTower, Armchair, Bell, Wallet, TrendingUp, TrendingDown, Star, LogOut, PanelLeftOpen, PanelLeftClose, Clock3, MoonStar,
+  LayoutDashboard, Globe2, Route as RouteIcon, Plane, Building2, Network, Users, Landmark, FlaskConical, Rocket, ShoppingCart, Swords, Package, Newspaper, BarChart3, Settings, Megaphone, Target, Handshake, ChevronLeft, ChevronDown, RadioTower, Armchair, Bell, Wallet, TrendingUp, TrendingDown, Star, LogOut, PanelLeftOpen, PanelLeftClose, Clock3, MoonStar, Siren,
 } from 'lucide-react';
 import { AirlineLogo } from '../art/AirlineLogo';
 import { api, GameContext, useGame, useGameState, useView, useWorldEvents, invalidateGame, useNow, type GameCtx, type AwayReport } from '../api';
@@ -29,6 +29,7 @@ import { Statistics } from './sections/Statistics';
 import { CompanySettings } from './sections/CompanySettings';
 import { Marketing, PassengerExperience } from './sections/Marketing';
 import { Operations } from './sections/Operations';
+import { OpsControl } from './sections/OpsControl';
 import { Missions } from './sections/Missions';
 import { Alliances } from './sections/Alliances';
 
@@ -51,6 +52,7 @@ const SECTIONS: { id: string; label: string; group: Group; icon: ComponentType<{
   { id: 'hubs', label: 'Hubs', group: 'Operations', icon: Network, component: Hubs },
   { id: 'cargo', label: 'Cargo', group: 'Operations', icon: Package, component: Cargo },
   { id: 'operations', label: 'Flight Operations', group: 'Operations', icon: RadioTower, component: Operations },
+  { id: 'opscontrol', label: 'Operations Control', group: 'Operations', icon: Siren, component: OpsControl },
   { id: 'market', label: 'Market', group: 'Commercial', icon: ShoppingCart, component: Market },
   { id: 'marketing', label: 'Marketing', group: 'Commercial', icon: Megaphone, component: Marketing },
   { id: 'experience', label: 'Passenger Experience', group: 'Commercial', icon: Armchair, component: PassengerExperience },

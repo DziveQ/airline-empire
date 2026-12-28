@@ -22,6 +22,12 @@ import { breakdownProbability, flightCosts, turnaroundPlan, aircraftCommitted } 
 import { aircraftPerformance, brakeCoolingMin, checkMod, engineHours, gearCycles, modCost, modsForModel, spareEngineers, PART_GROUPS } from './systems/mods';
 import { MOD_BY_ID, PART_LIFE, type PartGroup } from './data/aircraftMods';
 import { cruiseFlowKgMin } from './systems/dispatch';
+import { policyOf, issuesOf, deskQuality, responseMin } from './systems/ops';
+import { teamsOf, restEnd, duty7Min, crewPairsTarget } from './systems/crew';
+import { checkDueShare, checkDueText, checkCost, checkHours, siteAt, defectDef, workLabel, repairPlan } from './systems/maintenance';
+import { CHECKS, MEL_DAYS } from './data/maintenance';
+import { DESK_STAFF } from './systems/workforce';
+import type { OpsDesk, CrewTeam } from './types';
 import { GameError, clamp } from './core/util';
 import { planFlight } from './systems/dispatch';
 import { PERFORMANCE, DISPATCH, FLIGHT_TIMING } from './data/performance';
@@ -83,10 +89,16 @@ export function companyAlerts(state: WorldState, c: Company): Alert[] {
     if (w.headcount + pending < req[k]) out.push({ level: 'critical', text: `Understaffed: ${CATEGORY_INFO[k].label} ${w.headcount}/${req[k]}`, section: 'employees' });
   }
   if (c.todayStats.cancelled > 0) out.push({ level: 'warning', text: `${c.todayStats.cancelled} flight(s) cancelled today`, section: 'operations' });
+  const asks = issuesOf(c).filter((i) => !i.resolved && i.waiting === 'player').length;
+  if (asks) out.push({ level: 'critical', text: `${asks} operations decision(s) waiting for you`, section: 'opscontrol' });
+  const aog = fleetList.filter((a) => a.work?.kind === 'repair' || (a.defects ?? []).some((d) => d.dueAt === undefined && !d.pending));
+  if (aog.length) out.push({ level: 'warning', text: `${aog.length} aircraft on the ground for repairs (AOG)`, section: 'opscontrol' });
+  const melSoon = fleetList.filter((a) => (a.defects ?? []).some((d) => d.dueAt !== undefined && d.dueAt - state.now < 24 * 3_600_000));
+  if (melSoon.length) out.push({ level: 'warning', text: `${melSoon.length} aircraft with a deferred defect due within 24 h`, section: 'opscontrol' });
   const idle = fleetList.filter((a) => a.rotations.length === 0 && a.status === 'active');
   if (idle.length) out.push({ level: 'warning', text: `${idle.length} aircraft without a schedule`, section: 'fleet' });
-  const worn = fleetList.filter((a) => a.status === 'active' && (a.condition < 55 || cCheckDue(state, a)));
-  if (worn.length) out.push({ level: 'warning', text: `${worn.length} aircraft need maintenance (low condition or C-check due)`, section: 'fleet' });
+  const worn = fleetList.filter((a) => a.status === 'active' && !a.work && (a.condition < 55 || checkDueShare(state, a, 'A') >= 1 || checkDueShare(state, a, 'C') >= 1));
+  if (worn.length) out.push({ level: 'warning', text: `${worn.length} aircraft need maintenance (low condition or a check due)`, section: 'opscontrol' });
   const losing = Object.values(state.routes).filter((r) => r.companyId === c.id && r.history.length >= 7 && r.history.slice(-7).reduce((s, x) => s + x.revenue - x.cost, 0) < 0);
   if (losing.length) out.push({ level: 'warning', text: `${losing.length} route(s) lost money in the last 7 days`, section: 'routes' });
   const day = dayOf(state.tick);
@@ -1093,6 +1105,17 @@ export function flightDetail(state: WorldState, cid: string, flightId: string) {
     delayCauses: f.delayCauses ?? [],
     cancelReason: f.cancelReason ?? null,
     blocks: f.blocks ?? [],
+    hold: f.hold ?? null,
+    diverted: f.diverted ?? null,
+    issue: f.issueId ? (() => { const i = issuesOf(c).find((x) => x.id === f.issueId); return i ? { id: i.id, title: i.title, waiting: i.waiting, decideBy: i.decideBy } : null; })() : null,
+    crew: {
+      pilots: f.pilots ?? null,
+      pairs: (f.crew ?? []).map((id) => {
+        const t = teamsOf(c).find((x) => x.id === id);
+        return t ? { id: t.id, base: t.base, rating: t.rating, dutyStart: t.dutyStart || null, sectors: t.sectors, discretionMin: t.discretionMin ?? 0 } : { id, base: '', rating: '', dutyStart: null, sectors: 0, discretionMin: 0 };
+      }),
+    },
+    restrictions: ac ? aircraftPerformance(ac).restrictions : [],
     phases,
     turnaroundDone,
     editable,
@@ -1168,7 +1191,7 @@ export function aircraftParts(state: WorldState, cid: string, aircraftId: string
   const options = modsForModel(ac.modelId);
   const installed = ac.mods ?? [];
   const committed = aircraftCommitted(state, ac);
-  const work = ac.work ? { ...ac.work, name: MOD_BY_ID[ac.work.optionId]?.name ?? ac.work.optionId, part: MOD_BY_ID[ac.work.optionId]?.part ?? null } : null;
+  const work = ac.work ? { ...ac.work, name: MOD_BY_ID[ac.work.optionId]?.name ?? workLabel(ac), part: MOD_BY_ID[ac.work.optionId]?.part ?? null } : null;
   return {
     id: ac.id,
     registration: ac.registration,
@@ -1219,5 +1242,154 @@ export function aircraftParts(state: WorldState, cid: string, aircraftId: string
         }),
       };
     }),
+  };
+}
+
+// ------------------------------------------------------------------ Operations control
+
+const DESK_LABEL: Record<OpsDesk, string> = { dispatch: 'Dispatch', crew: 'Crew control', maintenance: 'Maintenance control' };
+
+function teamState(t: CrewTeam, now: number): { key: string; label: string } {
+  if (t.status === 'training') return { key: 'training', label: 'Type rating course' };
+  if (t.status === 'off') return { key: 'off', label: 'Sick or off' };
+  if (t.flightId) return { key: 'duty', label: 'On duty' };
+  if (restEnd(t) > now) return { key: 'rest', label: 'Resting' };
+  if (t.status === 'standby') return { key: 'standby', label: 'Standby' };
+  return { key: 'ready', label: 'Available' };
+}
+
+/** Decisions, crew, maintenance and desk staffing for the Operations Control screen. */
+export function opsControl(state: WorldState, cid: string) {
+  const c = co(state, cid);
+  const now = state.now;
+  const req = requirements(state, c);
+  const flightNo = (id?: string) => {
+    const f = id ? state.flightsToday.find((x) => x.id === id) : undefined;
+    return f ? { flightId: f.id, flightNo: flightNumber(c.code, f), route: `${f.from}-${f.to}`, std: f.std } : null;
+  };
+  const issues = issuesOf(c)
+    .slice()
+    .sort((a, b) => (a.resolved ? 1 : 0) - (b.resolved ? 1 : 0) || (a.resolved ? b.createdAt - a.createdAt : a.decideBy - b.decideBy))
+    .slice(0, 60)
+    .map((i) => ({
+      id: i.id,
+      kind: i.kind,
+      desk: i.desk,
+      deskLabel: DESK_LABEL[i.desk],
+      title: i.title,
+      detail: i.detail,
+      createdAt: i.createdAt,
+      decideBy: i.decideBy,
+      waiting: i.waiting,
+      flight: flightNo(i.flightId),
+      registration: i.aircraftId ? state.aircraft[i.aircraftId]?.registration ?? '' : '',
+      options: i.options.map((o) => ({ key: o.key, label: o.label, detail: o.detail, cost: o.cost, delayMin: o.delayMin, recommended: !!o.recommended })),
+      resolved: i.resolved ?? null,
+    }));
+  const desks = (Object.keys(DESK_STAFF) as OpsDesk[]).map((d) => {
+    const cat = DESK_STAFF[d];
+    const w = c.workforce[cat];
+    const q = deskQuality(state, c, d);
+    return { desk: d, label: DESK_LABEL[d], category: cat, staffLabel: CATEGORY_INFO[cat].label, headcount: w?.headcount ?? 0, required: req[cat], skill: Math.round(w?.skill ?? 0), quality: q, responseMin: q > 0 ? responseMin(q) : null };
+  });
+  // Crew pairs grouped by base and type rating.
+  const teams = teamsOf(c);
+  const groups = new Map<string, { base: string; rating: string; total: number; ready: number; standby: number; duty: number; rest: number; training: number; off: number; away: number }>();
+  for (const t of teams) {
+    const k = `${t.base}|${t.rating}`;
+    let g = groups.get(k);
+    if (!g) groups.set(k, (g = { base: t.base, rating: t.rating, total: 0, ready: 0, standby: 0, duty: 0, rest: 0, training: 0, off: 0, away: 0 }));
+    g.total++;
+    g[teamState(t, now).key as 'ready' | 'standby' | 'duty' | 'rest' | 'training' | 'off']++;
+    if (t.loc !== t.base) g.away++;
+  }
+  const pairs = teams
+    .slice()
+    .sort((a, b) => (a.base < b.base ? -1 : a.base > b.base ? 1 : a.rating < b.rating ? -1 : a.rating > b.rating ? 1 : a.id < b.id ? -1 : 1))
+    .slice(0, 300)
+    .map((t) => {
+      const st = teamState(t, now);
+      return {
+        id: t.id,
+        base: t.base,
+        rating: t.rating,
+        loc: t.loc,
+        state: st.key,
+        stateLabel: st.label,
+        registration: t.aircraftId ? state.aircraft[t.aircraftId]?.registration ?? '' : '',
+        flight: flightNo(t.flightId),
+        dutyStart: t.dutyStart || null,
+        dutyEnd: t.dutyEnd || null,
+        sectors: t.sectors,
+        pilots: t.pilots,
+        discretionMin: t.discretionMin ?? 0,
+        restUntil: restEnd(t) > now ? restEnd(t) : null,
+        freeAt: t.freeAt > now ? t.freeAt : null,
+        duty7h: Math.round(duty7Min(t, now) / 6) / 10,
+      };
+    });
+  // Maintenance: checks, defects and work per aircraft.
+  const fleetRows = Object.values(state.aircraft)
+    .filter((a) => a.companyId === c.id && a.status !== 'delivering')
+    .sort((a, b) => (a.registration < b.registration ? -1 : 1))
+    .map((ac) => {
+      const at = ac.loc ?? ac.base;
+      const check = (type: 'A' | 'C') => {
+        const site = ac.inFlight ? null : siteAt(state, c, at, type === 'A' ? CHECKS.aCheckEngineers : CHECKS.cCheckEngineers);
+        return {
+          share: Math.round(checkDueShare(state, ac, type) * 1000) / 1000,
+          text: checkDueText(state, ac, type),
+          site: site ? { third: site.third, cost: checkCost(state, ac, type, site.third), hours: checkHours(state, c, ac, type, site.third) } : null,
+        };
+      };
+      return {
+        id: ac.id,
+        registration: ac.registration,
+        model: MODELS[ac.modelId].name,
+        location: ac.inFlight ? null : at,
+        inFlight: !!ac.inFlight,
+        status: ac.status,
+        flightHours: Math.round(ac.flightHours),
+        cycles: ac.cycles,
+        a: check('A'),
+        c: check('C'),
+        lastDailyAt: ac.lastDailyAt ?? null,
+        work: ac.work ? { kind: ac.work.kind ?? 'mod', label: workLabel(ac), airport: ac.work.airport, startAt: ac.work.startAt, doneAt: ac.work.doneAt, third: !!ac.work.third } : null,
+        defects: (ac.defects ?? []).map((d) => {
+          const def = defectDef(d);
+          const plan = !ac.inFlight && !ac.work && !d.pending ? repairPlan(state, c, ac, d) : null;
+          return {
+            id: d.id,
+            name: def?.name ?? d.code,
+            ata: def?.ata ?? '',
+            mel: def?.mel ?? null,
+            melDays: def?.mel ? MEL_DAYS[def.mel] : null,
+            foundAt: d.foundAt,
+            airport: d.airport,
+            dueAt: d.dueAt ?? null,
+            pending: !!d.pending,
+            repair: plan ? { cost: plan.cost, doneAt: plan.doneAt, partsShipped: plan.partsShipped, contractor: plan.contractor } : null,
+          };
+        }),
+      };
+    });
+  return {
+    now,
+    policy: policyOf(c),
+    desks,
+    issues,
+    waiting: issues.filter((i) => !i.resolved && i.waiting === 'player').length,
+    crew: {
+      pilots: c.workforce.pilots.headcount,
+      firstOfficers: c.workforce.firstOfficers.headcount,
+      pairsTarget: crewPairsTarget(c),
+      pairs: teams.length,
+      groups: [...groups.values()].sort((a, b) => b.total - a.total || (a.base < b.base ? -1 : 1)),
+      list: pairs,
+    },
+    maintenance: {
+      engineers: { headcount: c.workforce.engineers.headcount, spare: Math.max(0, spareEngineers(state, c)) },
+      fleet: fleetRows,
+    },
   };
 }

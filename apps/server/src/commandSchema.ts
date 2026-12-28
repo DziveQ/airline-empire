@@ -11,7 +11,7 @@ const money = z.number().finite().nonnegative().max(1e15);
 const int = (min: number, max: number) => z.number().int().min(min).max(max);
 const preset = z.enum(['high_density', 'economy', 'balanced', 'business', 'premium']);
 const config = z.object({ F: int(0, 200), J: int(0, 300), Y: int(0, 900) });
-const category = z.enum(['pilots', 'firstOfficers', 'cabinCrew', 'engineers', 'groundStaff', 'operations', 'finance', 'marketing']);
+const category = z.enum(['pilots', 'firstOfficers', 'cabinCrew', 'engineers', 'groundStaff', 'operations', 'finance', 'marketing', 'dispatchers', 'crewPlanners', 'mxControllers']);
 const facility = z.enum(['terminal', 'maintenance', 'lounge', 'cargo', 'groundHandling', 'checkin', 'baggage']);
 const price = z.number().int().min(0).max(100_000_000);
 
@@ -68,4 +68,20 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('aircraft.modify'), aircraftId: id, optionId: z.string().min(1).max(40) }),
   z.object({ type: z.literal('flight.dispatch'), flightId: z.string().min(1).max(120), costIndex: int(0, 100).optional(), cruiseFL: int(10, 450).nullable().optional(), extraFuelKg: z.number().finite().min(0).max(400_000).optional() }),
   z.object({ type: z.literal('dispatch.policy'), costIndex: int(0, 100).optional(), extraFuelMin: int(0, 60).optional() }),
+  z.object({ type: z.literal('maintenance.check'), aircraftId: id, check: z.enum(['A', 'C']) }),
+  z.object({ type: z.literal('maintenance.repair'), aircraftId: id, defectId: id }),
+  z.object({ type: z.literal('ops.decide'), issueId: id, option: z.enum(['delay', 'swap', 'standby', 'position', 'cancel', 'divert', 'defer', 'fix', 'discretion']) }),
+  z.object({
+    type: z.literal('ops.policy'),
+    policy: z.object({
+      maxDelayMin: int(30, 720).optional(),
+      callMe: z.enum(['never', 'major', 'always']).optional(),
+      decisionWindowMin: int(2, 60).optional(),
+      standbyPct: int(0, 30).optional(),
+      allowSwap: z.boolean().optional(),
+      allowPositioning: z.boolean().optional(),
+      deferDefects: z.boolean().optional(),
+      commanderDiscretion: z.boolean().optional(),
+    }),
+  }),
 ]);

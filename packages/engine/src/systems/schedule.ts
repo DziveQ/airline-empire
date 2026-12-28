@@ -6,6 +6,33 @@ import { GameError } from '../core/util';
 import { getModifiers, hasCapability } from './modifiers';
 import { DISPATCH } from '../data/performance';
 import { etopsBlock } from './dispatch';
+import { CURFEWS, inCurfew } from '../data/disruption';
+import { localMinuteOfDay } from '../core/localtime';
+
+const hhmmOf = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * A take-off or landing of the rotation inside a night curfew (data/disruption.ts),
+ * in this week's local time. Returns a message, or null.
+ */
+export function rotationCurfewConflict(state: WorldState, route: Route, t: RotationTiming): string | null {
+  const WEEK_MS = MINUTES_PER_WEEK * 60_000;
+  const epoch = state.epochDay * 86_400_000;
+  const week = epoch + Math.floor((state.now - epoch) / WEEK_MS) * WEEK_MS;
+  const events: [string, number, string][] = [
+    [route.origin, t.outDep, 'Departure from'],
+    [route.destination, t.outArr, 'Arrival at'],
+    [route.destination, t.inDep, 'Departure from'],
+    [route.origin, t.inArr, 'Arrival at'],
+  ];
+  for (const [code, minute, what] of events) {
+    const cf = CURFEWS[code];
+    if (!cf) continue;
+    const local = localMinuteOfDay(code, week + (((minute % MINUTES_PER_WEEK) + MINUTES_PER_WEEK) % MINUTES_PER_WEEK) * 60_000);
+    if (inCurfew(cf, local)) return `${what} ${code} at ${hhmmOf(local)} local time falls inside its night curfew (${hhmmOf(cf.from)}-${hhmmOf(cf.to)}).`;
+  }
+  return null;
+}
 
 /** Share of each airport's slot capacity used by airlines outside the simulation. */
 export const BACKGROUND_SLOT_SHARE: Record<number, number> = { 1: 0.15, 2: 0.3, 3: 0.45, 4: 0.6, 5: 0.74 };
@@ -198,6 +225,8 @@ export function validateRotation(state: WorldState, c: Company, ac: Aircraft, ro
     }
   }
   if (t.end - t.outDep > MINUTES_PER_WEEK) throw new GameError('Rotation longer than a week.');
+  const curfew = rotationCurfewConflict(state, route, t);
+  if (curfew) throw new GameError(curfew);
   const busy = weeklyBusyMinutes(state, c, ac) + (t.end - t.outDep);
   const cap = weeklyCapMinutes(state, c);
   if (busy > cap) throw new GameError(`${ac.registration} would be scheduled ${Math.round(busy / 60)} h/week; maximum is ${Math.round(cap / 60)} h (rest is reserved for maintenance).`);

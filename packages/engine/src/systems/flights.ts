@@ -10,12 +10,11 @@
  * inbound flight delays the turnaround and so the next departure. Money,
  * wear and statistics are booked at on-block.
  */
-import { TIMING } from '../data/timing';
-import type { Aircraft, Company, FlightInstance, Route, WorldState, FeedbackCause, QueuedEvent, FlightEventPhase, TurnTask } from '../types';
+import type { Aircraft, Company, Defect, FlightInstance, Route, WorldState, FeedbackCause, QueuedEvent, FlightEventPhase, TurnTask, IssueOption, OpsIssue } from '../types';
 import { schedule } from '../core/queue';
-import { msToTick } from '../core/time';
+import { msToTick, tickToMs } from '../core/time';
 import { BOARDING_MIN, FLIGHT_TIMING, DISPATCH } from '../data/performance';
-import { planFlight, estimateBurnKg, paxMassKg } from './dispatch';
+import { planFlight, estimateBurnKg, paxMassKg, pickAlternate } from './dispatch';
 import { weatherAt } from './weather';
 import { turnaroundMinutes, blockMinutes } from './schedule';
 
@@ -25,6 +24,13 @@ import { MODELS } from '../data/aircraft';
 import { AIRPORTS } from '../data/airports';
 import { cents, type Cents } from '../core/money';
 import { chance, randInt, nextRandom } from '../core/rng';
+import { localMinuteOfDay } from '../core/localtime';
+import { COMPENSATION, CONNECTIONS, CURFEWS, DIVERSION, SLOTS, inCurfew } from '../data/disruption';
+import { REPAIRS, CHECKS, MEL_DAYS } from '../data/maintenance';
+import { FTL } from '../data/crew';
+import { findCrew, reportForDuty, assignTeams, positionTeams, crewOnBlock, releaseCrew, teamsOf, flightBlockMin, fdpLimitMin, type CrewSearch } from './crew';
+import { airworthinessProblem, rollDefect, deferDefect, repairPlan, startRepair, defectDef, planMaintenance, dailyCheckDue, bookDailyCheck, workLabel } from './maintenance';
+import { raiseIssue, issueHandlers, policyOf, delayCost, cancelCost, paxOf, lostConnectionShare, issuesOf, type IssueInput } from './ops';
 import { dayOf, toDate } from '../core/time';
 import { clamp, haversineKm } from '../core/util';
 import { book } from './ledger';
@@ -165,10 +171,11 @@ function addFeedback(c: Company, cause: FeedbackCause, points: number): void {
 
 const MIN = 60_000;
 
-export type CancelReason = 'crew' | 'tech' | 'closed' | 'strike' | 'airportStrike' | 'grounded' | 'maintenance' | 'dispatch' | 'position' | 'delay' | 'hangar';
+export type CancelReason = 'crew' | 'cabin' | 'tech' | 'closed' | 'strike' | 'airportStrike' | 'grounded' | 'maintenance' | 'dispatch' | 'position' | 'delay' | 'hangar' | 'curfew';
 
 const CANCEL_TEXT: Record<CancelReason, string> = {
-  crew: 'No crew available',
+  crew: 'No legal flight crew',
+  cabin: 'No cabin crew available',
   tech: 'Technical fault found before departure',
   closed: 'Airport or route closed',
   strike: 'Staff strike',
@@ -177,19 +184,25 @@ const CANCEL_TEXT: Record<CancelReason, string> = {
   maintenance: 'Aircraft in maintenance',
   dispatch: 'Not released by dispatch',
   position: 'Aircraft not at the departure airport',
-  delay: `Delay over ${FLIGHT_TIMING.maxDelayMin / 60} h`,
+  delay: 'Delay too long',
   hangar: 'Aircraft taken into the hangar at short notice',
+  curfew: 'Night curfew',
 };
 
-/** EU261-style compensation per passenger by distance (USD), before the 50% claim rate. */
+/** Airline-caused cancellations owe regulatory compensation; weather, closures, airport strikes and planned maintenance do not. */
+const LIABLE = new Set<CancelReason>(['crew', 'cabin', 'tech', 'strike', 'dispatch', 'position', 'delay', 'hangar', 'curfew']);
+
+/** EU261-style compensation per passenger by distance (USD), before the claim rate. */
 function compensationPerPax(distanceKm: number): number {
-  return distanceKm > 3500 ? 300 : distanceKm > 1500 ? 200 : 125;
+  return COMPENSATION.cancelUsd(distanceKm);
 }
 
 function cancel(state: WorldState, c: Company, f: FlightInstance, reason: CancelReason, blocks?: string[]): void {
+  releaseCrew(state, c, f);
+  delete f.issueId;
   f.status = 'cancelled';
   f.phase = 'cancelled';
-  f.next = undefined;
+  delete f.next;
   f.waitingAircraft = false;
   f.times.cancelled = state.now;
   f.cancelReason = CANCEL_TEXT[reason];
@@ -198,8 +211,8 @@ function cancel(state: WorldState, c: Company, f: FlightInstance, reason: Cancel
   // Regulatory compensation applies to short-notice, airline-caused
   // cancellations. Planned maintenance and recalls are rebooked in advance;
   // weather and airport strikes are extraordinary circumstances.
-  const liable = reason === 'crew' || reason === 'tech' || reason === 'strike' || reason === 'dispatch' || reason === 'position' || reason === 'delay' || reason === 'hangar';
-  if (liable && paxTotal > 0) book(c, 'compensation', -cents(paxTotal * compensationPerPax(f.distanceKm) * 0.5 * state.economy.inflationIndex * 100));
+  const liable = LIABLE.has(reason);
+  if (liable && paxTotal > 0) book(c, 'compensation', -cents(paxTotal * compensationPerPax(f.distanceKm) * COMPENSATION.claimRate * state.economy.inflationIndex * 100));
   c.todayStats.cancelled += 1;
   c.stats.cancelled += 1;
   c.todayStats.satisfactionSum += paxTotal * (liable ? 20 : 45);
@@ -215,7 +228,7 @@ function cancel(state: WorldState, c: Company, f: FlightInstance, reason: Cancel
 export function cancelReleasedFlights(state: WorldState, c: Company, ac: Aircraft): number {
   let n = 0;
   for (const f of flightsOfAircraft(state, ac.id)) {
-    if (f.phase === 'released') {
+    if (f.phase === 'released' || (f.phase === 'planned' && f.issueId)) {
       cancel(state, c, f, 'hangar');
       n++;
     }
@@ -276,7 +289,7 @@ export function scheduleNewFlights(state: WorldState, flights: FlightInstance[])
 export function runFlightEvent(state: WorldState, ev: QueuedEvent): void {
   const f = ev.flightId ? flightById(state, ev.flightId) : undefined;
   if (!f || f.next !== ev.phase) return;
-  f.next = undefined;
+  delete f.next;
   const c = state.companies[f.companyId];
   const ac = state.aircraft[f.aircraftId];
   const now = state.now;
@@ -335,24 +348,39 @@ export function runFlightEvent(state: WorldState, ev: QueuedEvent): void {
       f.times.airborne = now;
       queueFlight(state, f, 'landed', now + (f.ops?.airMin ?? f.blockMin - 20) * MIN);
       break;
-    case 'landed':
+    case 'landed': {
+      if (!f.diverted) {
+        // Destination closed or below minima on arrival: hold, then divert to the alternate.
+        const alt = diversionAlternate(state, ac, f);
+        if (alt) {
+          f.diverted = alt.code;
+          const extra = DIVERSION.holdMin + Math.round((alt.km / MODELS[ac.modelId].speedKmh) * 60) + 10;
+          f.delayCauses = [...(f.delayCauses ?? []), { code: 'DV', label: `Diverted to ${alt.code}`, min: extra }];
+          queueFlight(state, f, 'landed', now + extra * MIN);
+          break;
+        }
+      }
       f.phase = 'landed';
       f.times.landed = now;
       queueFlight(state, f, 'onblock', now + (f.ops?.taxiInMin ?? 6) * MIN);
       break;
+    }
     case 'onblock': {
+      const at = f.diverted ?? f.to;
       f.phase = 'onblock';
       f.times.onblock = now;
       f.status = 'landed';
       f.arrTick = msToTick(now, state.epochDay);
       ac.inFlight = null;
-      ac.loc = f.to;
+      ac.loc = at;
       ac.lastOnBlockAt = now;
-      ac.brakeCoolMin = brakeCoolingMin(ac, f.ops?.lwRatio ?? 0.85, AIRPORTS[f.to].runwayM, weatherAt(state, f.to, now).tempC);
+      ac.brakeCoolMin = brakeCoolingMin(ac, f.ops?.lwRatio ?? 0.85, AIRPORTS[at].runwayM, weatherAt(state, at, now).tempC);
+      crewOnBlock(state, c, f, at);
       completeFlight(state, c, ac, f);
       f.phase = 'turnaround';
       f.times.turnaround = now;
-      queueFlight(state, f, 'done', now + turnaroundMinutes(state, c, MODELS[ac.modelId], f.to) * MIN);
+      queueFlight(state, f, 'done', now + turnaroundMinutes(state, c, MODELS[ac.modelId], at) * MIN);
+      afterLanding(state, c, ac);
       wakeWaiting(state, ac);
       break;
     }
@@ -363,35 +391,81 @@ export function runFlightEvent(state: WorldState, ev: QueuedEvent): void {
   }
 }
 
+const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+const flightLabel = (f: FlightInstance) => `${f.from}-${f.to} ${hhmm(f.std)}`;
+const fmtDelay = (min: number) => (min < 60 ? `${Math.round(min)} min` : `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, '0')}`);
+const usd = (state: WorldState, x: number) => cents(x * state.economy.inflationIndex * 100);
+
+/** Where to divert on arrival, or null to land as planned. Draws random numbers only in bad weather or closures. */
+function diversionAlternate(state: WorldState, ac: Aircraft, f: FlightInstance): { code: string; km: number } | null {
+  const apTo = state.airports[f.to];
+  let divert = !apTo.open || apTo.closedUntil > state.tick;
+  if (!divert) {
+    const wx = weatherAt(state, f.to, state.now);
+    if (wx.phenomenon === 'thunderstorm') divert = chance(state.rng, DIVERSION.thunderstormChance);
+    else if (wx.category === 'LIMC' && AIRPORTS[f.to].size < 4) divert = chance(state.rng, DIVERSION.lowVisChance);
+  }
+  if (!divert) return null;
+  const usable = (code: string) => AIRPORTS[code] && state.airports[code].open && state.airports[code].closedUntil <= state.tick && code !== f.to;
+  if (f.release?.alternate && usable(f.release.alternate)) return { code: f.release.alternate, km: f.release.alternateKm };
+  const alt = pickAlternate(state, f.to, MODELS[ac.modelId], state.now);
+  return alt && usable(alt.code) ? alt : null;
+}
+
+/** First departure of the aircraft that has not pushed back yet. */
+function nextFlightOf(state: WorldState, ac: Aircraft): FlightInstance | undefined {
+  return flightsOfAircraft(state, ac.id).find((g) => PRE_DEPARTURE.has(g.phase));
+}
+
+/**
+ * Time of the aircraft's next departure: today's next flight, else the next
+ * rotation start in its weekly schedule.
+ */
+export function nextDepartureAt(state: WorldState, ac: Aircraft): number {
+  const g = nextFlightOf(state, ac);
+  if (g) return g.std;
+  if (!ac.rotations.length) return Infinity;
+  const WEEK = 7 * 24 * 60;
+  const mow = Math.floor((state.now - state.epochDay * 86_400_000) / MIN) % WEEK;
+  const ahead = Math.min(...ac.rotations.map((r) => (r.startMinute - mow + WEEK) % WEEK || WEEK));
+  return state.now + ahead * MIN;
+}
+
+/** After landing: tech-log defects and maintenance planning in the ground time. */
+function afterLanding(state: WorldState, c: Company, ac: Aircraft): void {
+  const d = rollDefect(state, ac, breakdownProbability(state, c, ac) * REPAIRS.defectRateFactor);
+  if (d) handleDefect(state, c, ac, d);
+  planMaintenance(state, c, ac, nextDepartureAt(state, ac), c.workforce.mxControllers?.headcount ?? 0);
+}
+
 // ------------------------------------------------------------------ Release
+
+/** Why the aircraft cannot take a flight now (hangar work or airworthiness), or null. */
+function aircraftProblem(state: WorldState, ac: Aircraft): string | null {
+  if (ac.work) return `${workLabel(ac)} until ${hhmm(ac.work.doneAt)} UTC`;
+  if (ac.status === 'maintenance') return 'Aircraft in maintenance';
+  return airworthinessProblem(state, ac);
+}
 
 function releaseFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance): void {
   const route = state.routes[f.routeId];
   const apFrom = state.airports[f.from];
   const apTo = state.airports[f.to];
-  const m = MODELS[ac.modelId];
   if (!route) return cancel(state, c, f, 'closed');
-  if (ac.status === 'maintenance' || ac.status === 'refit' || ac.status === 'delivering') return cancel(state, c, f, 'maintenance');
+  if (ac.status === 'refit' || ac.status === 'delivering') return cancel(state, c, f, 'maintenance');
   if (ac.status === 'grounded' || (state.groundedModels[ac.modelId] ?? 0) > state.tick) return cancel(state, c, f, 'grounded');
-  if (apFrom.closedUntil > state.tick || apTo.closedUntil > state.tick || !apFrom.open || !apTo.open) return cancel(state, c, f, 'closed');
-  if (chance(state.rng, c.ops.crewCancelRate)) return cancel(state, c, f, 'crew');
+  if (apFrom.closedUntil > state.tick || !apFrom.open || !apTo.open) return cancel(state, c, f, 'closed');
+  if (chance(state.rng, c.ops.crewCancelRate)) return cancel(state, c, f, 'cabin');
   if (c.strikeUntilTick > state.tick && chance(state.rng, 0.6)) return cancel(state, c, f, 'strike');
   if (apFrom.strikeUntil > state.tick && chance(state.rng, 0.35)) return cancel(state, c, f, 'airportStrike');
-  if (chance(state.rng, breakdownProbability(state, c, ac))) {
-    // Technical failure found on the pre-flight check: aircraft on ground (AOG) for repairs.
-    const hours = randInt(state.rng, TIMING.breakdownHours[0], TIMING.breakdownHours[1]);
-    ac.status = 'grounded';
-    ac.statusUntilTick = state.tick + hours;
-    book(c, 'maintenance', -cents(m.maintPerHour * 25 * state.economy.inflationIndex * 100));
-    c.stats.incidents += 1;
-    c.reputation.safety = Math.max(0, c.reputation.safety - 0.6);
-    return cancel(state, c, f, 'tech');
-  }
+  const problem = aircraftProblem(state, ac);
+  if (problem) return aircraftIssue(state, c, ac, f, problem, 'release');
+  if (apTo.closedUntil > state.tick && !f.diverted) return destinationIssue(state, c, ac, f);
 
   const rel = planFlight(state, c, ac, f, f.dispatch);
   if (!c.isAI) f.release = rel;
   if (!rel.legal) return cancel(state, c, f, 'dispatch', rel.blocks);
-  f.ops = { airMin: rel.airMin, taxiOutMin: rel.taxiOutMin, taxiInMin: rel.taxiInMin, burnKg: rel.fuel.burn };
+  f.ops = { airMin: rel.airMin, taxiOutMin: rel.taxiOutMin, taxiInMin: rel.taxiInMin, burnKg: rel.fuel.burn, lwRatio: rel.weights.lw / rel.weights.mlw };
 
   // Offload: refund, compensate (denied boarding) and drop the cargo revenue.
   const off = rel.offload;
@@ -405,7 +479,7 @@ function releaseFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIns
       f.revenue -= refund;
       f.ancillary = paxBefore > 0 ? Math.round((f.ancillary * (paxBefore - offPax)) / paxBefore) : 0;
       f.pax = { F: f.pax.F - off.pax.F, J: f.pax.J - off.pax.J, Y: f.pax.Y - off.pax.Y };
-      book(c, 'compensation', -cents(offPax * compensationPerPax(f.distanceKm) * 0.5 * state.economy.inflationIndex * 100));
+      book(c, 'compensation', -cents(offPax * compensationPerPax(f.distanceKm) * COMPENSATION.claimRate * state.economy.inflationIndex * 100));
       c.todayStats.satisfactionSum += offPax * 20;
       c.todayStats.cancelledPax = (c.todayStats.cancelledPax ?? 0) + offPax;
       addFeedback(c, 'cancellation', offPax * 52);
@@ -414,11 +488,11 @@ function releaseFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIns
       f.cargoRevenue = Math.round((f.cargoRevenue * (f.cargoKg - off.cargoKg)) / f.cargoKg);
       f.cargoKg -= off.cargoKg;
     }
-    f.offload = { pax: offPax, cargoKg: off.cargoKg };
+    f.offload = { pax: (f.offload?.pax ?? 0) + offPax, cargoKg: (f.offload?.cargoKg ?? 0) + off.cargoKg };
   }
   f.phase = 'released';
-  f.times.released = state.now;
-  f.blocks = undefined;
+  f.times.released ??= state.now;
+  delete f.blocks;
   assignAircraft(state, c, ac, f, false);
 }
 
@@ -426,7 +500,7 @@ function releaseFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIns
  * Decide what happens to a released flight with respect to its aircraft:
  * start the turnaround, keep waiting for it, or cancel when it can never
  * reach the departure airport. Returns true when the flight is settled
- * (turnaround planned or cancelled).
+ * (turnaround planned, decision raised or cancelled).
  */
 function assignAircraft(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, fromWake: boolean): boolean {
   const earlierBusy = flightsOfAircraft(state, ac.id).some((g) => g !== f && g.std < f.std && (PRE_DEPARTURE.has(g.phase) || MOVING.has(g.phase)));
@@ -435,7 +509,10 @@ function assignAircraft(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
     return false;
   }
   f.waitingAircraft = false;
-  if ((ac.loc ?? ac.base) !== f.from && !ferryAircraft(state, c, ac, f.from)) {
+  const at = ac.loc ?? ac.base;
+  // Stranded where its next flight departs (after a cancelled leg): wait for that flight instead of ferrying.
+  const after = at !== f.from ? flightsOfAircraft(state, ac.id).find((g) => g.std > f.std && g.phase !== 'cancelled' && g.phase !== 'completed') : undefined;
+  if (at !== f.from && (after?.from === at || !ferryAircraft(state, c, ac, f.from))) {
     cancel(state, c, f, 'position');
     if (!fromWake) wakeWaiting(state, ac);
     return true;
@@ -447,7 +524,8 @@ function assignAircraft(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
 /**
  * Position an idle aircraft at the departure airport with an empty ferry
  * flight (what operations control does when an aircraft is stranded, for
- * example after a cancelled return leg). Returns false when out of range.
+ * example after a cancelled return leg or a diversion). Its crew goes along.
+ * Returns false when out of range.
  */
 function ferryAircraft(state: WorldState, c: Company, ac: Aircraft, to: string): boolean {
   const from = ac.loc ?? ac.base;
@@ -465,10 +543,20 @@ function ferryAircraft(state: WorldState, c: Company, ac: Aircraft, to: string):
   const block = blockMinutes(km, m, from, to);
   ac.flightHours += block / 60;
   ac.cycles += 1;
+  ac.hoursSinceA += block / 60;
+  ac.hoursSinceC += block / 60;
+  ac.cyclesSinceA = (ac.cyclesSinceA ?? 0) + 1;
+  ac.cyclesSinceC = (ac.cyclesSinceC ?? 0) + 1;
   addPartWear(ac, block / 60);
   ac.brakeCoolMin = brakeCoolingMin(ac, 0.75, AIRPORTS[to].runwayM, weatherAt(state, to, state.now).tempC);
   ac.loc = to;
   ac.lastOnBlockAt = state.now + block * MIN;
+  for (const t of teamsOf(c)) {
+    if (t.aircraftId === ac.id && t.loc === from && !t.flightId) {
+      t.loc = to;
+      t.dutyEnd = Math.max(t.dutyEnd, ac.lastOnBlockAt + FTL.postFlightMin * MIN);
+    }
+  }
   if (!c.isAI) pushNews(state, { category: 'company', headline: `Ferry flight ${ac.registration} ${from}-${to}`, body: `Operations positioned the aircraft empty for its next departure (${Math.round(block)} min, about ${Math.round((fuel + fees) / 100).toLocaleString('en-US')} USD).`, companyId: c.id, private: true });
   return true;
 }
@@ -478,12 +566,13 @@ function wakeWaiting(state: WorldState, ac: Aircraft): void {
   const c = state.companies[ac.companyId];
   if (!c) return;
   for (const g of flightsOfAircraft(state, ac.id)) {
-    if (!g.waitingAircraft || g.phase !== 'released') continue;
+    if (!g.waitingAircraft || g.phase !== 'released' || g.issueId) continue;
     const settled = assignAircraft(state, c, ac, g, true);
     // Once one flight takes the aircraft, later ones wait for it.
     if (!settled || (g.phase as string) !== 'cancelled') break;
   }
 }
+
 
 // ------------------------------------------------------------------ Turnaround
 
@@ -538,10 +627,25 @@ export function turnaroundPlan(state: WorldState, c: Company, ac: Aircraft, f: F
     add('board', 'Boarding', 0.4, ['clean', 'cater'], f.std - (boardMin + Math.round(doorsShare * T * k) + deiceMin) * MIN);
     lastKeys = ['board', 'fuel', 'load'];
   }
+  // Daily check by a certifying engineer when one is due (see data/maintenance.ts).
+  if (dailyCheckDue(ac, anchor, fromArrival)) {
+    // On an idle aircraft the engineer finishes it before the turnaround starts.
+    const start = fromArrival ? (m.freighter ? anchor : end('deboard')) : Math.max(groundSince, anchor - CHECKS.dailyCheckMin * MIN);
+    tasks.push({ key: 'daily', label: 'Daily check', start, end: start + CHECKS.dailyCheckMin * MIN, after: fromArrival && !m.freighter ? ['deboard'] : [] });
+    lastKeys = [...lastKeys, 'daily'];
+  }
   add('doors', 'Doors closed, paperwork', doorsShare, tasks.some((t) => t.key === 'brakes') ? [...lastKeys, 'brakes'] : lastKeys);
-  if (deiceMin > 0) {
+  let lastKey = 'doors';
+  // APU inoperative (deferred defect): engines need ground power and an air start unit.
+  const extraTurn = aircraftPerformance(ac).extraTurnMin;
+  if (extraTurn > 0) {
     const start = end('doors');
-    tasks.push({ key: 'deice', label: 'De-icing', start, end: start + deiceMin * MIN, after: ['doors'] });
+    tasks.push({ key: 'airstart', label: 'Ground power and air start (APU inoperative)', start, end: start + extraTurn * MIN, after: ['doors'] });
+    lastKey = 'airstart';
+  }
+  if (deiceMin > 0) {
+    const start = end(lastKey);
+    tasks.push({ key: 'deice', label: 'De-icing', start, end: start + deiceMin * MIN, after: [lastKey] });
   }
   const readyAt = tasks[tasks.length - 1].end;
   const boardStart = tasks.find((t) => t.key === 'board')?.start ?? end('doors') - Math.round(doorsShare * T * k) * MIN;
@@ -549,19 +653,24 @@ export function turnaroundPlan(state: WorldState, c: Company, ac: Aircraft, f: F
 }
 
 function planTurnaround(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance): void {
+  const problem = aircraftProblem(state, ac);
+  if (problem) return aircraftIssue(state, c, ac, f, problem, 'turn');
   const plan = turnaroundPlan(state, c, ac, f);
   f.readyAt = plan.readyAt;
   if (!c.isAI) f.turn = plan.tasks;
-  if (plan.readyAt - f.std > FLIGHT_TIMING.maxDelayMin * MIN) {
-    cancel(state, c, f, 'delay');
-    wakeWaiting(state, ac);
-    return;
-  }
-  const boardAt = MODELS[ac.modelId].freighter ? plan.readyAt - FLIGHT_TIMING.pushbackMin * MIN : plan.boardStart;
+  const offBlock = Math.max(plan.readyAt, f.std, f.hold?.until ?? 0);
+  if (!confirmDeparture(state, c, ac, f, offBlock, 'turn')) return;
+  const daily = plan.tasks.find((t) => t.key === 'daily');
+  if (daily) bookDailyCheck(state, c, ac, daily.end);
+  // A held departure boards later by the same amount.
+  const shift = Math.max(0, offBlock - Math.max(plan.readyAt, f.std));
+  const boardAt = (MODELS[ac.modelId].freighter ? plan.readyAt - FLIGHT_TIMING.pushbackMin * MIN : plan.boardStart) + shift;
   queueFlight(state, f, 'board', boardAt);
 }
 
 function boardFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance): void {
+  const problem = aircraftProblem(state, ac);
+  if (problem) return aircraftIssue(state, c, ac, f, problem, 'turn');
   f.phase = 'boarding';
   f.times.boarding = state.now;
   const ready = f.readyAt ?? state.now;
@@ -574,6 +683,8 @@ function boardFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightInsta
     else if (deice) causes.push({ code: '75', label: 'De-icing', min: late });
     else causes.push({ code: '89', label: 'Ground handling', min: late });
   }
+  const held = f.hold?.code ? Math.max(0, Math.round((f.hold.until - Math.max(ready, f.std)) / MIN)) : 0;
+  if (held > 0 && f.hold) causes.push({ code: f.hold.code, label: f.hold.label, min: held });
   // Primary delays: ATC flow control, weather and airport restrictions (IATA delay codes).
   if (chance(state.rng, delayProbability(state, c, f.from))) {
     // Skewed: most delays are short, a few are long (mean about 35 min, median about 20).
@@ -587,16 +698,434 @@ function boardFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightInsta
   if (weatherAt(state, f.to, f.sta).phenomenon === 'thunderstorm' && chance(state.rng, 0.5)) {
     causes.push({ code: '72', label: 'Weather at destination', min: 20 + randInt(state.rng, 0, 40) });
   }
-  const extra = causes.filter((x) => x.code !== '93' && x.code !== '75' && !(x.code === '89' && x.label === 'Ground handling')).reduce((s, x) => s + x.min, 0);
-  const offBlock = Math.max(ready, f.std) + extra * MIN;
+  const extra = causes.filter((x) => ['71', '72', '81'].includes(x.code) || x.label === 'Airport restrictions (congestion)').reduce((s, x) => s + x.min, 0);
+  let offBlock = Math.max(ready, f.std, f.hold?.until ?? 0) + extra * MIN;
+  // A missed departure slot at a coordinated airport means waiting for a new one.
+  if ((offBlock - f.std) / MIN > SLOTS.toleranceMin && state.airports[f.from].congestion >= SLOTS.coordinatedCongestion) {
+    const add = randInt(state.rng, SLOTS.reslotMin[0], SLOTS.reslotMin[1]);
+    causes.push({ code: '89', label: 'Missed departure slot, new slot allocated', min: add });
+    offBlock += add * MIN;
+  }
   if (causes.length) f.delayCauses = causes;
-  if (offBlock - f.std > FLIGHT_TIMING.maxDelayMin * MIN) {
-    cancel(state, c, f, 'delay');
-    wakeWaiting(state, ac);
+  if (confirmDeparture(state, c, ac, f, offBlock, 'board')) queueFlight(state, f, 'offblock', offBlock);
+}
+
+// ------------------------------------------------------------------ Pre-departure checks
+
+/** Curfew, delay policy and crew checks before a push-back time. Returns true when the flight may go. */
+function confirmDeparture(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, offBlock: number, stage: 'turn' | 'board'): boolean {
+  const cur = curfewConflict(state, f, offBlock);
+  if (cur) {
+    curfewIssue(state, c, ac, f, offBlock, cur, stage);
+    return false;
+  }
+  const lateMin = (offBlock - f.std) / MIN;
+  if (lateMin > policyOf(c).maxDelayMin && !(f.hold && offBlock <= f.hold.until + 30 * MIN)) {
+    lateIssue(state, c, ac, f, offBlock, stage);
+    return false;
+  }
+  return crewReady(state, c, ac, f, offBlock, stage);
+}
+
+function minutesUntil(toMin: number, localMin: number): number {
+  return (toMin - localMin + 1440) % 1440;
+}
+
+/** A take-off or landing inside a night curfew: where, and the earliest push-back that avoids it. */
+export function curfewConflict(state: WorldState, f: FlightInstance, offBlock: number): { airport: string; until: number; origin: boolean } | null {
+  const o = CURFEWS[f.from];
+  if (o) {
+    const lm = localMinuteOfDay(f.from, offBlock);
+    if (inCurfew(o, lm)) return { airport: f.from, until: offBlock + minutesUntil(o.to, lm) * MIN, origin: true };
+  }
+  const dest = f.diverted ?? f.to;
+  const d = CURFEWS[dest];
+  if (d) {
+    const eta = offBlock + (f.ops ? f.ops.taxiOutMin + f.ops.airMin : Math.max(10, f.blockMin - 8)) * MIN;
+    const lm = localMinuteOfDay(dest, eta);
+    if (inCurfew(d, lm)) return { airport: dest, until: offBlock + minutesUntil(d.to, lm) * MIN, origin: false };
+  }
+  return null;
+}
+
+/** The aircraft's next sector out of this flight's destination, if it follows within six hours. */
+function returnSector(state: WorldState, ac: Aircraft, f: FlightInstance): FlightInstance | undefined {
+  const g = flightsOfAircraft(state, ac.id).find((x) => x.std > f.std && x.phase !== 'cancelled' && x.phase !== 'completed');
+  return g && g.from === f.to && g.std - f.sta <= 6 * 3_600_000 ? g : undefined;
+}
+
+/** Minutes a crew pair would be over its duty limit for a push-back (discretion already granted counts). */
+function assignedOverMin(c: Company, teamId: string, ac: Aircraft, f: FlightInstance, offBlock: number): number {
+  const t = teamsOf(c).find((x) => x.id === teamId);
+  if (!t) return Infinity;
+  const block = flightBlockMin(f);
+  const limit = fdpLimitMin(ac.modelId, t.dutyFrom, t.dutyStart, t.sectors, t.pilots, block) + (t.discretionMin ?? 0);
+  return Math.round((offBlock + (block + FTL.postFlightMin) * MIN - t.dutyStart) / MIN - limit);
+}
+
+/** Make sure a legal crew is on the flight, or raise a crew decision. */
+function crewReady(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, offBlock: number, stage: 'turn' | 'board'): boolean {
+  const assigned = (f.crew ?? []).filter((id) => teamsOf(c).find((t) => t.id === id)?.flightId === f.id);
+  if (assigned.length && assigned.length === (f.crew ?? []).length) {
+    const over = Math.max(...assigned.map((id) => assignedOverMin(c, id, ac, f, offBlock)));
+    if (over <= 0) return true;
+    crewIssue(state, c, ac, f, offBlock, stage, findCrew(state, c, ac, f, offBlock, new Set(assigned)), { over, teamIds: assigned });
+    return false;
+  }
+  if (f.crew?.length) releaseCrew(state, c, f);
+  const ret = returnSector(state, ac, f);
+  let s = findCrew(state, c, ac, f, offBlock, undefined, ret);
+  let sick = false;
+  for (let tries = 0; s.line && tries < 2; tries++) {
+    if (reportForDuty(state, s.line)) {
+      assignTeams(state, c, s.line, f, ac, s.pilots);
+      return true;
+    }
+    sick = true;
+    s = findCrew(state, c, ac, f, offBlock, undefined, ret);
+  }
+  crewIssue(state, c, ac, f, offBlock, stage, s, sick ? { sick } : {});
+  return false;
+}
+
+// ------------------------------------------------------------------ Decisions
+
+function tooManyIssues(c: Company, f: FlightInstance): boolean {
+  return issuesOf(c).filter((x) => x.flightId === f.id).length >= 4;
+}
+
+function raise(state: WorldState, c: Company, input: IssueInput, stage: OpsIssue['stage'], offBlock?: number): void {
+  const issue = raiseIssue(state, c, input);
+  issue.stage = stage;
+  issue.offBlock = offBlock;
+}
+
+function cancelOption(state: WorldState, f: FlightInstance, liable: boolean): IssueOption {
+  const pax = paxOf(f);
+  return {
+    key: 'cancel',
+    label: 'Cancel the flight',
+    detail: `${pax} passengers refunded${liable ? ' and compensated' : ' (extraordinary circumstances: no compensation)'}.`,
+    cost: cancelCost(state, f, liable),
+    delayMin: 0,
+  };
+}
+
+function delayOption(state: WorldState, f: FlightInstance, until: number, label: string, detail: string): IssueOption {
+  const d = Math.max(0, Math.round((until - f.std) / MIN));
+  return { key: 'delay', label: `${label} (${fmtDelay(d)} late)`, detail, cost: delayCost(state, f, d), delayMin: d, until };
+}
+
+/** An idle aircraft at the departure airport that can take the flight: no flights left today, airworthy, enough seats, legal plan. */
+function findSpare(state: WorldState, c: Company, f: FlightInstance, current: Aircraft): Aircraft | null {
+  const m = MODELS[current.modelId];
+  let best: Aircraft | null = null;
+  let bestSurplus = Infinity;
+  for (const ac of Object.values(state.aircraft)) {
+    if (ac.companyId !== c.id || ac.id === current.id || ac.status !== 'active' || ac.work || ac.inFlight) continue;
+    if ((ac.loc ?? ac.base) !== f.from || MODELS[ac.modelId].freighter !== m.freighter) continue;
+    if (ac.config.F < f.pax.F || ac.config.J < f.pax.J || ac.config.Y < f.pax.Y) continue;
+    if (airworthinessProblem(state, ac)) continue;
+    if (flightsOfAircraft(state, ac.id).some((g) => PRE_DEPARTURE.has(g.phase) || MOVING.has(g.phase))) continue;
+    const surplus = ac.config.F + ac.config.J + ac.config.Y - paxOf(f);
+    if (surplus >= bestSurplus) continue;
+    if (!planFlight(state, c, ac, f, f.dispatch).legal) continue;
+    best = ac;
+    bestSurplus = surplus;
+  }
+  return best;
+}
+
+function swapOption(state: WorldState, c: Company, f: FlightInstance, spare: Aircraft): IssueOption {
+  const turn = Math.round(turnaroundMinutes(state, c, MODELS[spare.modelId], f.from) * FLIGHT_TIMING.minTurnRatio);
+  const until = Math.max(f.std, state.now + turn * MIN);
+  const d = Math.round((until - f.std) / MIN);
+  return {
+    key: 'swap',
+    label: `Swap to ${spare.registration} (${MODELS[spare.modelId].name})${d > 0 ? `, ${fmtDelay(d)} late` : ''}`,
+    detail: `Idle at ${f.from} with no flights left today; ready about ${hhmm(until)} UTC.`,
+    cost: delayCost(state, f, d),
+    delayMin: d,
+    until,
+    aircraftId: spare.id,
+  };
+}
+
+function aircraftIssue(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, problem: string, stage: 'release' | 'turn'): void {
+  const planned = ac.work?.kind === 'check';
+  if (tooManyIssues(c, f)) return cancel(state, c, f, planned ? 'maintenance' : 'tech');
+  // Get the fix under way: a no-go defect is repaired, an overdue check starts where possible.
+  if (!ac.work && !ac.inFlight && ac.status === 'active') {
+    const nogo = (ac.defects ?? []).find((d) => !d.pending && (d.dueAt === undefined || d.dueAt <= state.now));
+    if (nogo) startRepair(state, c, ac, nogo);
+    else planMaintenance(state, c, ac, 0, 1);
+  }
+  const opts: IssueOption[] = [];
+  if (ac.work && (ac.work.airport === f.from)) {
+    const turn = Math.round(turnaroundMinutes(state, c, MODELS[ac.modelId], f.from) * FLIGHT_TIMING.minTurnRatio);
+    const until = Math.max(f.std, ac.work.doneAt + turn * MIN);
+    opts.push(delayOption(state, f, until, 'Delay until the aircraft is ready', `${workLabel(ac)} ends at ${hhmm(ac.work.doneAt)} UTC; then a quick turnaround.`));
+  }
+  const spare = findSpare(state, c, f, ac);
+  if (spare) opts.push(swapOption(state, c, f, spare));
+  opts.push(cancelOption(state, f, !planned));
+  raise(state, c, { kind: 'aircraft', desk: 'maintenance', flight: f, title: `${flightLabel(f)}: ${ac.registration} not available`, detail: ac.work ? `${workLabel(ac)} until ${hhmm(ac.work.doneAt)} UTC.` : problem, options: opts }, stage);
+}
+
+function destinationIssue(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance): void {
+  if (tooManyIssues(c, f)) return cancel(state, c, f, 'closed');
+  const ap = state.airports[f.to];
+  const opts: IssueOption[] = [];
+  const reopen = tickToMs(ap.closedUntil, state.epochDay);
+  const until = Math.max(f.std, reopen - Math.max(10, flightBlockMin(f) - 10) * MIN);
+  opts.push(delayOption(state, f, until, `Delay until ${f.to} reopens`, `${f.to} is expected to reopen at ${hhmm(reopen)} UTC.`));
+  const alt = pickAlternate(state, f.to, MODELS[ac.modelId], f.sta);
+  if (alt && state.airports[alt.code].closedUntil <= state.tick && alt.code !== f.from) {
+    const pax = paxOf(f);
+    const each = alt.km <= DIVERSION.busMaxKm ? DIVERSION.busUsd : DIVERSION.rebookUsd;
+    opts.push({ key: 'divert', label: `Operate to ${alt.code} instead`, detail: `${pax} passengers continue by ${alt.km <= DIVERSION.busMaxKm ? 'bus' : 'rebooked flights'} (${alt.km} km).`, cost: usd(state, pax * each), delayMin: 0, airport: alt.code });
+  }
+  opts.push(cancelOption(state, f, false));
+  raise(state, c, { kind: 'destination', desk: 'dispatch', flight: f, title: `${flightLabel(f)}: ${f.to} closed`, detail: `The destination airport is closed until about ${hhmm(reopen)} UTC.`, options: opts }, 'release');
+}
+
+function curfewIssue(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, offBlock: number, cur: { airport: string; until: number; origin: boolean }, stage: 'turn' | 'board'): void {
+  if (tooManyIssues(c, f)) return cancel(state, c, f, 'curfew');
+  const opts: IssueOption[] = [];
+  opts.push(delayOption(state, f, cur.until, `Delay until the ${cur.airport} curfew ends`, `Night curfew at ${cur.airport}; earliest push-back ${hhmm(cur.until)} UTC. Passengers need care${cur.until - f.std > 6 * 3_600_000 ? ' and hotels' : ''}.`));
+  if (!cur.origin) {
+    const alt = pickAlternate(state, f.to, MODELS[ac.modelId], offBlock);
+    if (alt && !CURFEWS[alt.code] && alt.code !== f.from && state.airports[alt.code].closedUntil <= state.tick) {
+      const pax = paxOf(f);
+      const each = alt.km <= DIVERSION.busMaxKm ? DIVERSION.busUsd : DIVERSION.rebookUsd;
+      const d = Math.max(0, Math.round((offBlock - f.std) / MIN));
+      opts.push({ key: 'divert', label: `Operate to ${alt.code} (no curfew)`, detail: `${pax} passengers continue by ${alt.km <= DIVERSION.busMaxKm ? 'bus' : 'rebooked flights'}.`, cost: usd(state, pax * each) + delayCost(state, f, d), delayMin: d, airport: alt.code });
+    }
+  }
+  opts.push(cancelOption(state, f, true));
+  raise(state, c, { kind: 'curfew', desk: 'dispatch', flight: f, title: `${flightLabel(f)}: curfew at ${cur.airport}`, detail: `${cur.origin ? 'Push-back' : 'Arrival'} would fall inside the ${cur.airport} night curfew.`, options: opts }, stage, offBlock);
+}
+
+function lateIssue(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, offBlock: number, stage: 'turn' | 'board'): void {
+  if (tooManyIssues(c, f)) return cancel(state, c, f, 'delay');
+  const opts: IssueOption[] = [delayOption(state, f, offBlock, 'Accept the delay', `Expected push-back ${hhmm(offBlock)} UTC.`)];
+  if (stage === 'turn') {
+    const spare = findSpare(state, c, f, ac);
+    if (spare) {
+      const o = swapOption(state, c, f, spare);
+      if (o.delayMin < opts[0].delayMin) opts.push(o);
+    }
+  }
+  opts.push(cancelOption(state, f, true));
+  raise(state, c, { kind: 'late', desk: 'dispatch', flight: f, title: `${flightLabel(f)}: ${fmtDelay(opts[0].delayMin)} delay`, detail: `Beyond your ${fmtDelay(policyOf(c).maxDelayMin)} delay limit.`, options: opts }, stage, offBlock);
+}
+
+function crewIssue(state: WorldState, c: Company, ac: Aircraft, f: FlightInstance, offBlock: number, stage: 'turn' | 'board', s: CrewSearch, ctx: { over?: number; teamIds?: string[]; sick?: boolean }): void {
+  if (tooManyIssues(c, f)) return cancel(state, c, f, 'crew');
+  const lateMin = Math.max(0, Math.round((offBlock - f.std) / MIN));
+  const opts: IssueOption[] = [];
+  if (ctx.over !== undefined && ctx.teamIds) {
+    const maxDisc = (f.pilots ?? 2) > 2 ? FTL.discretionAugmentedMin : FTL.discretionMin;
+    const used = ctx.teamIds.some((id) => (teamsOf(c).find((t) => t.id === id)?.discretionMin ?? 0) > 0);
+    if (ctx.over <= maxDisc && !used) {
+      opts.push({ key: 'discretion', label: `Commander's discretion: extend the duty by ${ctx.over} min`, detail: `Legal up to ${maxDisc / 60} h. The captain decides and reports it to the authority; tired crews make delays and errors more likely.`, cost: delayCost(state, f, lateMin), delayMin: lateMin, teamIds: ctx.teamIds });
+    }
+  }
+  const fresh = s.line ?? s.standby;
+  if (fresh) {
+    opts.push({
+      key: 'standby',
+      label: s.line ? `Replace with a rested crew at ${f.from}` : `Call standby crew at ${f.from}`,
+      detail: `${fresh.teams.length === 2 ? 'Two pairs (augmented crew)' : 'One pair'} within duty and rest limits.`,
+      cost: delayCost(state, f, lateMin),
+      delayMin: lateMin,
+      teamIds: fresh.teams.map((t) => t.id),
+    });
+  }
+  if (s.earliestOff && s.delayed) opts.push({ ...delayOption(state, f, s.earliestOff, 'Delay until crew rest is complete', `A rested ${f.from} crew is legal for a push-back at ${hhmm(s.earliestOff)} UTC and is reserved for it.`), teamIds: s.delayed.teams.map((t) => t.id) });
+  if (s.position) {
+    const off = s.position.checks[0].earliestOff;
+    const d = Math.max(0, Math.round((off - f.std) / MIN));
+    opts.push({ key: 'position', label: `Position a crew from ${s.position.from} (${fmtDelay(d)} late)`, detail: `Tickets about ${Math.round(s.position.cost / 100).toLocaleString('en-US')} USD; the crew arrives at ${hhmm(s.position.arrival)} UTC.`, cost: s.position.cost + delayCost(state, f, d), delayMin: d, until: off, teamIds: s.position.teams.map((t) => t.id) });
+  }
+  opts.push(cancelOption(state, f, true));
+  const title = ctx.sick ? 'a pilot reported sick' : ctx.over !== undefined ? `crew would exceed the duty limit by ${ctx.over} min` : 'no legal crew';
+  const detail = ctx.over !== undefined ? `With push-back at ${hhmm(offBlock)} UTC the crew's flight duty period runs over its limit (EASA ORO.FTL).` : s.reason;
+  raise(state, c, { kind: 'crew', desk: 'crew', flight: f, title: `${flightLabel(f)}: ${title}`, detail, options: opts }, stage, offBlock);
+}
+
+function handleDefect(state: WorldState, c: Company, ac: Aircraft, d: Defect): void {
+  const def = defectDef(d);
+  const at = ac.loc ?? ac.base;
+  if (!def.mel) {
+    // No-go item: the aircraft stays on the ground until repaired (AOG).
+    const plan = startRepair(state, c, ac, d);
+    c.stats.incidents += 1;
+    c.reputation.safety = Math.max(0, c.reputation.safety - 0.3);
+    if (!c.isAI) pushNews(state, { category: 'warning', headline: `AOG: ${ac.registration} ${def.name} at ${at}`, body: `${plan.partsShipped ? 'Parts are shipped as an AOG order' : 'Parts are in stock'}; ${plan.contractor ? 'contract engineers called out' : 'own engineers on it'}. Back in service about ${hhmm(plan.doneAt)} UTC (${Math.round(plan.cost / 100).toLocaleString('en-US')} USD).`, companyId: c.id, private: true });
     return;
   }
-  queueFlight(state, f, 'offblock', offBlock);
+  d.pending = true;
+  const next = nextFlightOf(state, ac);
+  const plan = repairPlan(state, c, ac, d);
+  const fixDelay = next ? Math.max(0, Math.round((plan.doneAt + 30 * MIN - next.std) / MIN)) : 0;
+  const fx = def.effects;
+  const limits = [fx.maxFL ? `max FL${fx.maxFL}` : '', fx.landingFactor ? `landing distance +${Math.round((fx.landingFactor - 1) * 100)}%` : '', fx.runwayFactor ? `take-off distance +${Math.round((fx.runwayFactor - 1) * 100)}%` : '', fx.extraTurnMin ? `+${fx.extraTurnMin} min per turnaround` : '', fx.noThunderstorm ? 'no dispatch into thunderstorms' : '', fx.satisfaction ? 'passenger satisfaction lower' : ''].filter(Boolean);
+  const opts: IssueOption[] = [
+    { key: 'defer', label: `Defer under MEL category ${def.mel} (${MEL_DAYS[def.mel]} days)`, detail: `Restrictions: ${limits.join(', ') || 'none'}. Maintenance control repairs it in later ground time.`, cost: usd(state, (fx.groundUsd ?? 0) * 6), delayMin: 0 },
+    { key: 'fix', label: `Repair now at ${at}${fixDelay > 0 ? ` (next flight ${fmtDelay(fixDelay)} late)` : ''}`, detail: `${def.repairHours} h of work; ${plan.partsShipped ? 'parts shipped as AOG' : 'parts in stock'}, ${plan.contractor ? 'contract engineers' : 'own engineers'}. Ready ${hhmm(plan.doneAt)} UTC.`, cost: plan.cost + (next ? delayCost(state, next, fixDelay) : 0), delayMin: fixDelay },
+  ];
+  raiseIssue(state, c, {
+    kind: 'defect',
+    desk: 'maintenance',
+    aircraftId: ac.id,
+    defectId: d.id,
+    title: `${ac.registration}: ${def.name}`,
+    detail: `Written up in the tech log after landing at ${at} (ATA ${def.ata}).`,
+    options: opts,
+    deadline: next ? next.std - (FLIGHT_TIMING.releaseBeforeMin + 5) * MIN : undefined,
+  });
 }
+
+const HOLD: Record<string, { code: string; label: string }> = {
+  crew: { code: '64', label: 'Crew rest or duty limits' },
+  aircraft: { code: '41', label: 'Aircraft defect or maintenance' },
+  destination: { code: '87', label: 'Destination airport closed' },
+  curfew: { code: '89', label: 'Night curfew' },
+  late: { code: '', label: 'Delay accepted' },
+};
+
+function cancelReasonFor(issue: OpsIssue, ac: Aircraft): CancelReason {
+  switch (issue.kind) {
+    case 'crew':
+      return 'crew';
+    case 'aircraft':
+      return ac.work?.kind === 'check' ? 'maintenance' : ac.work?.kind === 'mod' ? 'hangar' : 'tech';
+    case 'destination':
+      return 'closed';
+    case 'curfew':
+      return 'curfew';
+    default:
+      return 'delay';
+  }
+}
+
+/** Continue the flight's lifecycle where the decision interrupted it. */
+function resumeFlight(state: WorldState, c: Company, f: FlightInstance, issue: OpsIssue): void {
+  const ac = state.aircraft[f.aircraftId];
+  if (!ac) return cancel(state, c, f, 'closed');
+  if (issue.stage === 'release') {
+    f.phase = 'planned';
+    releaseFlight(state, c, ac, f);
+  } else if (issue.stage === 'turn') {
+    if (ac.inFlight || (ac.loc ?? ac.base) !== f.from) {
+      f.phase = 'released';
+      if (!assignAircraft(state, c, ac, f, false)) return;
+    } else planTurnaround(state, c, ac, f);
+  } else {
+    const off = Math.max(issue.offBlock ?? state.now, f.hold?.until ?? 0, state.now);
+    if (confirmDeparture(state, c, ac, f, off, 'board')) queueFlight(state, f, 'offblock', off);
+  }
+}
+
+function applySwap(state: WorldState, c: Company, f: FlightInstance, spare: Aircraft): void {
+  const old = state.aircraft[f.aircraftId];
+  releaseCrew(state, c, f);
+  f.aircraftId = spare.id;
+  f.seats = { ...spare.config };
+  delete f.turn;
+  delete f.readyAt;
+  f.waitingAircraft = false;
+  // The lookups by aircraft are cached per list: a new list rebuilds them.
+  state.flightsToday = state.flightsToday.slice();
+  f.phase = 'planned';
+  releaseFlight(state, c, spare, f);
+  if (old) wakeWaiting(state, old);
+}
+
+function applyIssue(state: WorldState, c: Company, issue: OpsIssue, o: IssueOption): void {
+  if (issue.kind === 'defect') {
+    const ac = issue.aircraftId ? state.aircraft[issue.aircraftId] : undefined;
+    const d = ac?.defects?.find((x) => x.id === issue.defectId);
+    if (!ac || !d) return;
+    d.pending = false;
+    if (o.key === 'defer' || ac.inFlight || ac.work) deferDefect(state, ac, d);
+    else startRepair(state, c, ac, d);
+    return;
+  }
+  const f = issue.flightId ? flightById(state, issue.flightId) : undefined;
+  if (!f || f.phase === 'cancelled' || f.phase === 'completed' || f.issueId !== issue.id) return;
+  delete f.issueId;
+  const ac = state.aircraft[f.aircraftId];
+  if (!ac) return cancel(state, c, f, 'closed');
+  switch (o.key) {
+    case 'cancel':
+      cancel(state, c, f, cancelReasonFor(issue, ac));
+      wakeWaiting(state, ac);
+      return;
+    case 'swap': {
+      const spare = o.aircraftId ? state.aircraft[o.aircraftId] : undefined;
+      if (spare && findSpare(state, c, f, ac)?.id === spare.id) return applySwap(state, c, f, spare);
+      return resumeFlight(state, c, f, issue);
+    }
+    case 'delay': {
+      const h = HOLD[issue.kind];
+      f.hold = { until: o.until ?? state.now, code: h.code, label: h.label };
+      if (issue.kind === 'crew') {
+        // Reserve the rested pairs for the later push-back.
+        releaseCrew(state, c, f);
+        const s = findCrew(state, c, ac, f, f.hold.until);
+        const offer = s.line ?? s.delayed;
+        if (offer && (s.line || s.earliestOff === f.hold.until)) assignTeams(state, c, offer, f, ac, s.pilots);
+      }
+      if (issue.kind === 'aircraft' || issue.kind === 'destination') {
+        // Release again once the aircraft or the airport is ready.
+        f.phase = 'planned';
+        f.waitingAircraft = false;
+        const at = issue.kind === 'aircraft' && ac.work ? ac.work.doneAt : f.hold.until - FLIGHT_TIMING.releaseBeforeMin * MIN;
+        queueFlight(state, f, 'release', Math.max(state.now, at));
+        return;
+      }
+      return resumeFlight(state, c, f, issue);
+    }
+    case 'standby': {
+      releaseCrew(state, c, f);
+      const s = findCrew(state, c, ac, f, issue.offBlock ?? state.now);
+      const offer = s.line ?? s.standby;
+      if (offer) assignTeams(state, c, offer, f, ac, s.pilots);
+      return resumeFlight(state, c, f, issue);
+    }
+    case 'position': {
+      releaseCrew(state, c, f);
+      const s = findCrew(state, c, ac, f, issue.offBlock ?? state.now);
+      if (s.position) {
+        positionTeams(state, c, s.position, f.from);
+        assignTeams(state, c, s.position, f, ac, s.pilots, s.position.from);
+        f.hold = { until: s.position.checks[0].earliestOff, code: '64', label: 'Crew positioning' };
+      }
+      return resumeFlight(state, c, f, issue);
+    }
+    case 'discretion': {
+      for (const id of o.teamIds ?? []) {
+        const t = teamsOf(c).find((x) => x.id === id);
+        if (t) t.discretionMin = Math.max(1, assignedOverMin(c, id, ac, f, issue.offBlock ?? state.now) + (t.discretionMin ?? 0));
+      }
+      return resumeFlight(state, c, f, issue);
+    }
+    case 'divert':
+      f.diverted = o.airport;
+      return resumeFlight(state, c, f, issue);
+    default:
+      return resumeFlight(state, c, f, issue);
+  }
+}
+
+issueHandlers.apply = applyIssue;
+issueHandlers.pax = (state, issue) => {
+  const f = issue.flightId ? flightById(state, issue.flightId) : undefined;
+  return f ? paxOf(f) : 0;
+};
+
 
 // ------------------------------------------------------------------ Completion
 
@@ -607,12 +1136,31 @@ function completeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
   const day = dayOf(state.tick);
   const age = aircraftAge(state, ac);
   const seatsTotal = f.seats.F + f.seats.J + f.seats.Y;
-  const costs = flightCosts(state, c, ac.modelId, age, ac.condition, f.from, f.to, f.distanceKm, f.blockMin, f.pax, seatsTotal, f.cargoKg, f.ops?.burnKg, aircraftPerformance(ac).maintenance);
+  const costs = flightCosts(state, c, ac.modelId, age, ac.condition, f.from, f.diverted ?? f.to, f.distanceKm, f.blockMin, f.pax, seatsTotal, f.cargoKg, f.ops?.burnKg, aircraftPerformance(ac).maintenance);
   const paxTotal = f.pax.F + f.pax.J + f.pax.Y;
 
   // Arrival delay over 3 hours: EU261-style compensation (50% claim rate assumed).
   const arrDelay = (state.now - f.sta) / MIN;
-  if (arrDelay >= 180 && paxTotal > 0) book(c, 'compensation', -cents(paxTotal * (f.distanceKm > 3500 ? 150 : 80) * 0.4 * state.economy.inflationIndex * 100));
+  if (arrDelay >= COMPENSATION.delayEligibleMin && paxTotal > 0) book(c, 'compensation', -cents(paxTotal * COMPENSATION.delayUsd(f.distanceKm) * COMPENSATION.delayClaimRate * state.economy.inflationIndex * 100));
+  // Diverted: passengers continue to the destination by bus or rebooked flights.
+  if (f.diverted && f.diverted !== f.to && paxTotal > 0) {
+    const a = AIRPORTS[f.diverted];
+    const b = AIRPORTS[f.to];
+    const km = haversineKm(a.lat, a.lon, b.lat, b.lon);
+    book(c, 'compensation', -cents(paxTotal * (km <= DIVERSION.busMaxKm ? DIVERSION.busUsd : DIVERSION.rebookUsd) * state.economy.inflationIndex * 100));
+    addFeedback(c, 'delay', paxTotal * 10);
+    c.todayStats.satisfactionSum -= paxTotal * 10;
+  }
+  // Missed connections: onward passengers rebooked and cared for.
+  const lost = f.diverted && f.diverted !== f.to ? 1 : lostConnectionShare(arrDelay);
+  const missed = Math.round(f.paxConnecting * CONNECTIONS.onwardShare * lost);
+  if (missed > 0) {
+    book(c, 'compensation', -cents(missed * CONNECTIONS.rebookUsd * state.economy.inflationIndex * 100));
+    addFeedback(c, 'delay', missed * 15);
+    c.todayStats.satisfactionSum -= missed * 15;
+  }
+  const perf = aircraftPerformance(ac);
+  if (perf.groundUsd > 0) book(c, 'handling', -cents(perf.groundUsd * state.economy.inflationIndex * 100));
 
   // Money
   const distribution = cents(f.revenue * DISTRIBUTION_RATE * (1 - mods.adminCost));
@@ -645,6 +1193,8 @@ function completeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
   addPartWear(ac, hours);
   ac.hoursSinceA += hours;
   ac.hoursSinceC += hours;
+  ac.cyclesSinceA = (ac.cyclesSinceA ?? 0) + 1;
+  ac.cyclesSinceC = (ac.cyclesSinceC ?? 0) + 1;
   const wear = 0.012 * hours * (1 + age / 25) * (POLICY_WEAR[c.maintenancePolicy] ?? 1) * (1 - mods.maintenanceCost * 0.5);
   ac.condition = Math.max(0, ac.condition - wear - 0.03);
 
@@ -653,7 +1203,7 @@ function completeFlight(state: WorldState, c: Company, ac: Aircraft, f: FlightIn
   const premiumShare = paxTotal > 0 ? (f.pax.F + f.pax.J) / paxTotal : 0;
   const sat = clamp(
     72 + (SERVICE_SAT[c.positioning] ?? 0) + CABIN_Q[m.category] * 15 - age * 0.35 + mods.satisfaction + c.ops.serviceBonus + productEffects(c).sat +
-      premiumShare * lounge * 2 - (f.delayMin > 0 ? Math.min(25, f.delayMin / 8) : 0) - (ac.condition < 50 ? (50 - ac.condition) * 0.2 : 0),
+      premiumShare * lounge * 2 + perf.satisfaction - (f.delayMin > 0 ? Math.min(25, f.delayMin / 8) : 0) - (ac.condition < 50 ? (50 - ac.condition) * 0.2 : 0),
     0,
     100,
   );

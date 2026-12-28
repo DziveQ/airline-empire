@@ -345,7 +345,7 @@ export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: Fligh
     m,
     p,
     flow: cruiseFlowKgMin(m),
-    burnFactor: (1 + 0.005 * aircraftAge(state, ac)) * (1 - mods.fuelEfficiency) * ciFuelFactor(ci) * levelFactor(fl, optimumFL(m, p, f.distanceKm)) * p.burnFactor,
+    burnFactor: (1 + 0.005 * aircraftAge(state, ac)) * (1 - mods.fuelEfficiency) * ciFuelFactor(ci) * levelFactor(fl, optimumFL(m, { ...p, maxFL: p.typeMaxFL }, f.distanceKm)) * p.burnFactor,
     refW: refWeightKg(m, p),
     airMin,
     taxiOutMin,
@@ -365,11 +365,15 @@ export function planFlight(state: WorldState, c: Company, ac: Aircraft, f: Fligh
   const mzfw = p.mzfwT * 1000;
   const oew = p.oewT * 1000;
   const rtow = Math.round(rwDep >= reqTo ? mtow : mtow * Math.sqrt(rwDep / reqTo));
-  const reqLd = m.runwayM * DISPATCH.landingFieldRatio;
+  const reqLd = m.runwayM * DISPATCH.landingFieldRatio * p.landingFactor;
   const rlw = Math.round(rwArr >= reqLd ? mlw : mlw * (rwArr / reqLd));
   if (rwDep < reqTo * DISPATCH.minTakeoffRunwayRatio) blocks.push(`Runway at ${f.from} (${rwDep} m) is too short: the ${m.name} needs about ${Math.round(reqTo)} m at ${depWx.tempC} C.`);
   if (rwArr < m.runwayM * DISPATCH.minLandingRunwayRatio) blocks.push(`Runway at ${f.to} (${rwArr} m) is too short to land the ${m.name}.`);
   if (rtow < mtow) warnings.push(`Take-off weight limited to ${(rtow / 1000).toFixed(1)} t by runway length at ${depWx.tempC} C.`);
+
+  // Deferred defects (MEL restrictions)
+  if (p.noThunderstorm && (depWx.phenomenon === 'thunderstorm' || arrWx.phenomenon === 'thunderstorm')) blocks.push(`Weather radar inoperative (MEL): no dispatch with thunderstorms forecast at ${depWx.phenomenon === 'thunderstorm' ? f.from : f.to}.`);
+  if (p.restrictions.length) warnings.push(`Deferred defects: ${p.restrictions.join(', ')}.`);
 
   // ETOPS
   const etops = etopsRequirement(m, f.from, f.to);

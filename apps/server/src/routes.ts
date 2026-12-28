@@ -94,6 +94,7 @@ const VIEWS: Record<string, { fn: ViewFn; arg?: 'id' | 'limit' }> = {
   operations: { fn: views.operations as ViewFn },
   flight: { fn: views.flightDetail as ViewFn, arg: 'id' },
   aircraftParts: { fn: views.aircraftParts as ViewFn, arg: 'id' },
+  opsControl: { fn: views.opsControl as ViewFn },
 };
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {

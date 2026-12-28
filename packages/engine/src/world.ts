@@ -10,7 +10,11 @@ import { pick, randInt, nextRandom } from './core/rng';
 import { GameError } from './core/util';
 import { initialEconomy, refreshCargoContracts } from './systems/economy';
 import { refreshUsedMarket } from './systems/fleet';
-import { refreshStaffMarket } from './systems/workforce';
+import { refreshStaffMarket, CATEGORIES, newWorkforce } from './systems/workforce';
+import { syncCrew, planSlipCrews } from './systems/crew';
+import { DEFAULT_POLICY } from './systems/ops';
+import { CHECK_INTERVALS } from './data/maintenance';
+import { MODELS } from './data/aircraft';
 import { applyStartingPackage, createCompany, staffToRequirements, DIFFICULTY_CASH, STARTING_PACKAGES, type StartingPackage } from './systems/company';
 import { PERSONALITIES, aiProfileFor, aiExpand } from './systems/ai';
 import { refreshSlots } from './systems/schedule';
@@ -21,7 +25,7 @@ import { emptyMissionBoard } from './systems/missions';
 import { DEFAULT_PRODUCT } from './data/commercial';
 import { dayOf, HOUR_MS, mondayEpochDay, monthIndexOfDay, msToTick, tickToMs } from './core/time';
 
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 6;
 
 /** Default world start for tests and tools: Monday 5 January 2026 00:00 UTC. */
 export const DEFAULT_START_MS = Date.UTC(2026, 0, 5);
@@ -195,7 +199,7 @@ export function populateAI(state: WorldState, homeAirport: string): void {
 /** Final step after companies exist: build day-0 bookings. */
 export function finalizeWorld(state: WorldState): void {
   refreshSlots(state);
-  startDay(state);
+  startDay(state, true);
   // Today's departures that are already in the past never fly.
   state.flightsToday = state.flightsToday.filter((f) => f.std > state.now);
 }
@@ -210,6 +214,7 @@ export function upgradeState(state: WorldState, nowMs: number = DEFAULT_START_MS
   // v5: aircraft modifications. New fields are optional; wear counters start from the
   // aircraft's hours and cycles (see systems/mods.ts) and update after each flight.
   if (state.version < 5) for (const ac of Object.values(state.aircraft)) ac.mods ??= [];
+  if (state.version < 6) migrateCrewAndMaintenance(state);
   for (const a of AIRPORT_LIST) if (!state.airports[a.code]) state.airports[a.code] = newAirportState();
   if (!state.alliances) state.alliances = newAlliances();
   const day = dayOf(state.tick);
@@ -225,6 +230,38 @@ export function upgradeState(state: WorldState, nowMs: number = DEFAULT_START_MS
   ensureClock(state);
   state.version = STATE_VERSION;
   return state;
+}
+
+/**
+ * v5 -> v6: crew pairs with duty limits, operations control desks and
+ * decisions, A/C/daily checks by hours, cycles and calendar, and MEL defects.
+ * Check clocks are estimated from the hours since each check; crews are
+ * formed from the pilot headcount and placed as in steady operation.
+ */
+function migrateCrewAndMaintenance(state: WorldState): void {
+  const now = state.now;
+  const DAY = 86_400_000;
+  for (const ac of Object.values(state.aircraft)) {
+    const fhPerCycle = ac.cycles > 0 ? ac.flightHours / ac.cycles : 1.5;
+    const cat = MODELS[ac.modelId].category;
+    ac.cyclesSinceA ??= Math.round(ac.hoursSinceA / fhPerCycle);
+    ac.cyclesSinceC ??= Math.round(ac.hoursSinceC / fhPerCycle);
+    // About 9 flight hours a day, never older than 80% of the calendar interval.
+    ac.lastAAt ??= now - Math.min(CHECK_INTERVALS.A[cat].days * 0.8, ac.hoursSinceA / 9) * DAY;
+    ac.lastCAt ??= Math.max(now - CHECK_INTERVALS.C[cat].days * 0.8 * DAY, tickToMs(ac.lastCDay * 24, state.epochDay));
+    ac.lastDailyAt ??= now;
+    ac.defects ??= [];
+    if (ac.work && !ac.work.kind) ac.work.kind = 'mod';
+  }
+  for (const c of Object.values(state.companies)) {
+    for (const k of CATEGORIES) c.workforce[k] ??= newWorkforce(0);
+    c.opsPolicy ??= { ...DEFAULT_POLICY };
+    c.issues ??= [];
+    c.crew ??= [];
+    if (c.status !== 'active') continue;
+    syncCrew(state, c);
+    planSlipCrews(state, c, state.flightsToday, true);
+  }
 }
 
 /**

@@ -11,6 +11,7 @@ import type { Aircraft, Company, WorldState } from '../types';
 import { MODELS } from '../data/aircraft';
 import { PERFORMANCE, type PerfRow } from '../data/performance';
 import { MOD_BY_ID, MOD_OPTIONS, PART_LIFE, BRAKE_COOLING, type ModOption, type PartGroup } from '../data/aircraftMods';
+import { DEFECT_BY_ID } from '../data/maintenance';
 import { schedule } from '../core/queue';
 import { msToTick } from '../core/time';
 import { book, pushNews } from './ledger';
@@ -36,6 +37,19 @@ export interface AircraftPerformance extends PerfRow {
   maintenance: number;
   /** Engine fuel burn deterioration from wear, fraction. */
   engineDeterioration: number;
+  /** Landing distance multiplier (deferred defects). */
+  landingFactor: number;
+  /** Extra turnaround minutes and ground equipment cost per turnaround, USD (deferred defects). */
+  extraTurnMin: number;
+  groundUsd: number;
+  /** No dispatch into forecast thunderstorms (weather radar inoperative). */
+  noThunderstorm: boolean;
+  /** Passenger satisfaction points (deferred cabin defects). */
+  satisfaction: number;
+  /** Certified maximum level of the type, before MEL restrictions. */
+  typeMaxFL: number;
+  /** Names of deferred defects that restrict operations. */
+  restrictions: string[];
 }
 
 export function installedMods(ac: Aircraft): ModOption[] {
@@ -84,9 +98,32 @@ export function aircraftPerformance(ac: Aircraft): AircraftPerformance {
     brakeCoolFactor *= e.brakeCoolFactor ?? 1;
     maintenance += e.maintenance ?? 0;
   }
+  let maxFL = base.maxFL;
+  let landingFactor = 1;
+  let extraTurnMin = 0;
+  let groundUsd = 0;
+  let noThunderstorm = false;
+  let satisfaction = 0;
+  const restrictions: string[] = [];
+  for (const d of ac.defects ?? []) {
+    const def = DEFECT_BY_ID[d.code];
+    if (!def || d.dueAt === undefined) continue;
+    const e = def.effects;
+    if (e.maxFL) maxFL = Math.min(maxFL, e.maxFL);
+    runwayFactor *= e.runwayFactor ?? 1;
+    landingFactor *= e.landingFactor ?? 1;
+    brakeCoolFactor *= e.brakeCoolFactor ?? 1;
+    extraTurnMin += e.extraTurnMin ?? 0;
+    groundUsd += e.groundUsd ?? 0;
+    noThunderstorm ||= !!e.noThunderstorm;
+    satisfaction += e.satisfaction ?? 0;
+    restrictions.push(def.name);
+  }
   const engineDet = engineDeterioration(ac);
   return {
     ...base,
+    maxFL,
+    typeMaxFL: base.maxFL,
     oewT: oewKg / 1000,
     fuelKg,
     cargoKg: Math.max(0, cargoKg),
@@ -96,6 +133,12 @@ export function aircraftPerformance(ac: Aircraft): AircraftPerformance {
     brakeCoolFactor,
     maintenance,
     engineDeterioration: engineDet,
+    landingFactor,
+    extraTurnMin,
+    groundUsd,
+    noThunderstorm,
+    satisfaction,
+    restrictions,
   };
 }
 
@@ -124,7 +167,7 @@ export function brakeCoolingMin(ac: Aircraft, lwRatio: number, runwayM: number, 
 export function engineersBusy(state: WorldState, c: Company): number {
   let n = 0;
   for (const ac of Object.values(state.aircraft)) {
-    if (ac.companyId === c.id && ac.work) n += MOD_BY_ID[ac.work.optionId]?.engineers ?? 0;
+    if (ac.companyId === c.id && ac.work) n += ac.work.engineers ?? MOD_BY_ID[ac.work.optionId]?.engineers ?? 0;
   }
   return n;
 }
@@ -138,7 +181,7 @@ export function hangarSlots(state: WorldState, c: Company, airport: string): { t
   const total = c.bases[airport]?.facilities.maintenance ?? 0;
   let used = 0;
   for (const ac of Object.values(state.aircraft)) {
-    if (ac.companyId === c.id && ac.work && ac.work.airport === airport) used++;
+    if (ac.companyId === c.id && ac.work && ac.work.airport === airport && !ac.work.third) used++;
   }
   return { total, used };
 }
@@ -199,7 +242,7 @@ export function startMod(state: WorldState, c: Company, ac: Aircraft, o: ModOpti
   const cost = modCost(state, o);
   book(c, 'maintenance', -cost);
   const doneAt = state.now + o.downtimeHours * HOUR;
-  ac.work = { optionId: o.id, airport: ac.loc ?? ac.base, startAt: state.now, doneAt };
+  ac.work = { kind: 'mod', optionId: o.id, airport: ac.loc ?? ac.base, startAt: state.now, doneAt, engineers: o.engineers };
   ac.status = 'maintenance';
   ac.statusUntilTick = msToTick(doneAt - 1, state.epochDay) + 1;
   schedule(state, { at: doneAt, kind: 'work', aircraftId: ac.id });
@@ -211,7 +254,7 @@ export function completeMod(state: WorldState, aircraftId: string): void {
   const ac = state.aircraft[aircraftId];
   if (!ac?.work || ac.work.doneAt > state.now) return;
   const o = MOD_BY_ID[ac.work.optionId];
-  ac.work = undefined;
+  delete ac.work;
   if (o) {
     if (o.effects.resetEngine) ac.engineWearFH = 0;
     else ac.mods = [...(ac.mods ?? []), o.id];

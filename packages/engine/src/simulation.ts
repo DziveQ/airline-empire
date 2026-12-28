@@ -16,7 +16,10 @@ import { book, pushNews } from './systems/ledger';
 import { getModifiers, hasCapability } from './systems/modifiers';
 import { generateBookings, referenceFares } from './systems/demand';
 import { runFlightEvent, scheduleNewFlights } from './systems/flights';
-import { completeMod } from './systems/mods';
+import { completeWork, planMaintenance } from './systems/maintenance';
+import { runIssueEvent } from './systems/ops';
+import { crewDaily } from './systems/crew';
+import { nextDepartureAt } from './systems/flights';
 import { attemptTakeover } from './systems/corporate';
 import { closeDay, closeMonth, monthlyFinance, dailyFixedCosts, checkSolvency, declareBankruptcy, computeCreditRating } from './systems/finance';
 import { workforceDaily, refreshStaffMarket, executivesMonthly } from './systems/workforce';
@@ -24,8 +27,7 @@ import { progressionDaily, progressionHourly } from './systems/progression';
 import { economyDaily, eventsDaily, refreshCargoContracts, settleCargoContracts } from './systems/economy';
 import { aiDaily } from './systems/ai';
 import { refreshSlots } from './systems/schedule';
-import { refreshUsedMarket, cCheckDue, leaseQuote, aircraftAge } from './systems/fleet';
-import { startCCheck } from './commands';
+import { refreshUsedMarket, leaseQuote, aircraftAge } from './systems/fleet';
 import { aircraftModelName } from './systems/finance';
 import { commercialDaily, alliancesMonthly } from './systems/commercial';
 import { missionsDaily } from './systems/missions';
@@ -61,7 +63,10 @@ function runEvent(state: WorldState, ev: QueuedEvent): void {
       runFlightEvent(state, ev);
       break;
     case 'work':
-      if (ev.aircraftId) completeMod(state, ev.aircraftId);
+      if (ev.aircraftId) completeWork(state, ev.aircraftId);
+      break;
+    case 'issue':
+      runIssueEvent(state, ev);
       break;
   }
 }
@@ -165,7 +170,7 @@ function recordMarketShares(state: WorldState, day: number): void {
 
 // ------------------------------------------------------------------ Day start
 
-export function startDay(state: WorldState): void {
+export function startDay(state: WorldState, initial = false): void {
   const day = dayOf(state.tick);
   if (day > 0 && isMonthStartDay(day, state.epochDay)) startMonth(state, day);
   economyDaily(state);
@@ -192,6 +197,12 @@ export function startDay(state: WorldState): void {
   const fresh = generateBookings(state);
   state.flightsToday = [...carry, ...fresh];
   scheduleNewFlights(state, fresh);
+  // Crew and maintenance planning against today's flights, the same for every airline.
+  for (const c of Object.values(state.companies)) {
+    if (c.status !== 'active') continue;
+    crewDaily(state, c, fresh, initial);
+    maintenancePlanning(state, c);
+  }
 }
 
 function startMonth(state: WorldState, day: number): void {
@@ -242,17 +253,17 @@ const POLICY_RECOVERY: Record<string, number> = { minimal: 0, standard: 0.02, in
 function maintenanceDaily(state: WorldState, c: Company): void {
   for (const ac of Object.values(state.aircraft)) {
     if (ac.companyId !== c.id || ac.status === 'delivering') continue;
-    if (ac.hoursSinceA >= 500) {
-      const m = MODELS[ac.modelId];
-      book(c, 'maintenance', -cents(m.maintPerHour * 0.65 * 25 * state.economy.inflationIndex * 100));
-      ac.hoursSinceA = 0;
-      ac.condition = Math.min(100, ac.condition + 2);
-    }
     ac.condition = Math.min(100, ac.condition + (POLICY_RECOVERY[c.maintenancePolicy] ?? 0));
-    if (ac.status === 'active' && cCheckDue(state, ac)) {
-      startCCheck(state, c, ac);
-      if (!c.isAI) pushNews(state, { category: 'company', headline: `${ac.registration} entered its scheduled C-check`, body: 'Heavy maintenance is mandatory; its flights are cancelled until the check is complete.', companyId: c.id, private: true });
-    }
+  }
+}
+
+/** Checks and deferred repairs for aircraft on the ground, planned against today's departures (systems/maintenance.ts). */
+function maintenancePlanning(state: WorldState, c: Company): void {
+  const controllers = c.workforce.mxControllers?.headcount ?? 0;
+  for (const ac of Object.values(state.aircraft)) {
+    if (ac.companyId !== c.id || ac.status !== 'active' || ac.inFlight || ac.work) continue;
+    const what = planMaintenance(state, c, ac, nextDepartureAt(state, ac), controllers);
+    if (what && !c.isAI) pushNews(state, { category: 'company', headline: `${ac.registration}: ${what} started at ${ac.loc ?? ac.base}`, body: controllers ? 'Maintenance control planned it into ground time.' : 'Started because it was due. With maintenance controllers, checks are planned into ground time before they fall due.', companyId: c.id, private: true });
   }
 }
 

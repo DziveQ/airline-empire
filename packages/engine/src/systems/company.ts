@@ -15,6 +15,7 @@ import { leaseQuote, makeRegistration, newPrice, marketValueFor } from './fleet'
 import { referenceFares, distanceBetween } from './demand';
 import { slotUtilization } from './schedule';
 import { DEFAULT_PRODUCT } from '../data/commercial';
+import { DEFAULT_POLICY } from './ops';
 import { emptyMissionBoard } from './missions';
 
 export const POSITIONING_PRICE: Record<Positioning, number> = { ultra_low_cost: 0.75, low_cost: 0.88, standard: 1, premium: 1.08, luxury: 1.18 };
@@ -124,6 +125,9 @@ export function createCompany(state: WorldState, input: CreateCompanyInput): Com
     missions: emptyMissionBoard(day + 3),
     allianceId: null,
     allianceCooldownDay: 0,
+    crew: [],
+    opsPolicy: { ...DEFAULT_POLICY },
+    issues: [],
   };
   state.companies[c.id] = c;
   return c;
@@ -158,6 +162,12 @@ export function addAircraft(
     hoursSinceA: 0,
     hoursSinceC: opts.ageYears > 0 ? Math.round(((opts.ageYears * 3000) % 6000) * 0.5) : 0,
     lastCDay: day - (opts.ageYears > 0 ? 200 : 0),
+    cyclesSinceA: 0,
+    cyclesSinceC: opts.ageYears > 0 ? Math.round(((opts.ageYears * 3000) % 6000) * 0.25) : 0,
+    lastAAt: state.now,
+    lastCAt: state.now - (opts.ageYears > 0 ? 200 * 86_400_000 : 0),
+    lastDailyAt: state.now,
+    defects: [],
     purchasePrice: opts.purchasePrice,
     bookValue: opts.purchasePrice,
     rotations: [],

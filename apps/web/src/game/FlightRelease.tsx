@@ -296,6 +296,23 @@ function Body({ d }: { d: Detail }) {
             ))}
           </ul>
         )}
+        {d.issue && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-warn">
+            <span>
+              Operations decision open: {d.issue.title}. {d.issue.waiting === 'player' ? `Your call until ${hhmm(d.issue.decideBy)} UTC.` : `Staff decide by ${hhmm(d.issue.decideBy)} UTC.`}
+            </span>
+            <a className="btn-ghost btn-sm" href="#/opscontrol">
+              Operations control
+            </a>
+          </div>
+        )}
+        {d.hold && d.hold.until > d.std && (
+          <div className="mt-1 text-[11.5px] text-ink-2">
+            Held until {hhmm(d.hold.until)} UTC: {d.hold.label}
+            {d.hold.code ? ` (IATA ${d.hold.code})` : ''}.
+          </div>
+        )}
+        {d.diverted && <div className="mt-1 text-[11.5px] text-warn">Operating to {d.diverted} instead of {d.to}.</div>}
         {d.delayCauses.length > 0 && (
           <div className="mt-1 text-[11.5px] text-ink-2">
             Delay: {d.delayCauses.map((c) => `${c.label} (IATA ${c.code}) ${c.min} min`).join(' · ')}
@@ -328,7 +345,30 @@ function Body({ d }: { d: Detail }) {
         </div>
       )}
       <div className="grid gap-2.5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Box title="Turnaround before departure">{d.turn ? <Turnaround tasks={d.turn} ready={null} /> : <div className="text-xs text-ink-3">Planned when the aircraft is at {d.from} after release.</div>}</Box>
+        <div className="space-y-2.5">
+          <Box title="Turnaround before departure">{d.turn ? <Turnaround tasks={d.turn} ready={null} /> : <div className="text-xs text-ink-3">Planned when the aircraft is at {d.from} after release.</div>}</Box>
+          <Box title="Flight crew and aircraft restrictions" right={<span className="text-[10.5px] text-ink-4">EASA ORO.FTL limits</span>}>
+            {d.crew.pairs.length === 0 ? (
+              <div className="text-xs text-ink-3">Crew control assigns a legal crew when the turnaround is planned.</div>
+            ) : (
+              <>
+                <Row k="Pilots" v={`${d.crew.pilots ?? d.crew.pairs.length * 2}${(d.crew.pilots ?? 2) > 2 ? ' (augmented crew)' : ''}`} />
+                {d.crew.pairs.map((p) => (
+                  <Row key={p.id} k={`Pair ${p.id} · ${p.rating} · ${p.base}`} v={`duty from ${hhmm(p.dutyStart)} UTC, sector ${p.sectors}${p.discretionMin ? `, discretion +${p.discretionMin} min` : ''}`} tone={p.discretionMin ? 'text-warn' : undefined} />
+                ))}
+              </>
+            )}
+            {d.restrictions.length > 0 ? (
+              <ul className="mt-1.5 list-disc pl-4 text-[11.5px] text-warn">
+                {d.restrictions.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-1.5 text-[11.5px] text-ink-4">No deferred defects (MEL items) on this aircraft.</div>
+            )}
+          </Box>
+        </div>
         <Box title={d.money?.final ? 'Flight economics' : 'Flight economics (estimate)'} right={<span className="text-[10.5px] text-ink-4 tabular-nums">{d.load.pax} / {d.load.seats} pax · {kg(d.load.cargoKg)}</span>}>
           {d.money ? <Money m={d.money} /> : <div className="text-xs text-ink-3">No figures.</div>}
         </Box>

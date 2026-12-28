@@ -8,6 +8,10 @@
 import { TIMING } from './data/timing';
 import { flightById, cancelReleasedFlights, aircraftCommitted } from './systems/flights';
 import { startMod } from './systems/mods';
+import { siteAt, checkCost, checkHours, startCheck, repairPlan, startRepair, defectDef } from './systems/maintenance';
+import { findIssue, policyOf, resolveIssue } from './systems/ops';
+import { CHECKS, type CheckType } from './data/maintenance';
+import type { IssueOptionKey, OpsPolicy } from './types';
 import { MOD_BY_ID } from './data/aircraftMods';
 import { planFlight, flAllowed } from './systems/dispatch';
 import { initialTrack } from './systems/weather';
@@ -22,7 +26,7 @@ import { dayOf } from './core/time';
 import { GameError, assert } from './core/util';
 import { book, bookNonCash, moveCash, newId, pushNews } from './systems/ledger';
 import { getCapabilities, hasCapability } from './systems/modifiers';
-import { aircraftAge, cCheckCost, cCheckHours, deliveryHours, lessorDeliveryHours, leaseQuote, marketValue, marketValueFor, newPrice } from './systems/fleet';
+import { aircraftAge, deliveryHours, lessorDeliveryHours, leaseQuote, marketValue, marketValueFor, newPrice } from './systems/fleet';
 import { autoPlaceRotations, checkRouteFeasible, refreshSlots, validateRotation } from './systems/schedule';
 import { distanceBetween } from './systems/demand';
 import { repayLoan, takeLoan, assertLoanPossible } from './systems/finance';
@@ -83,7 +87,11 @@ export type Command =
   | { type: 'alliance.leave' }
   | { type: 'flight.dispatch'; flightId: string; costIndex?: number; cruiseFL?: number | null; extraFuelKg?: number }
   | { type: 'aircraft.modify'; aircraftId: string; optionId: string }
-  | { type: 'dispatch.policy'; costIndex?: number; extraFuelMin?: number };
+  | { type: 'dispatch.policy'; costIndex?: number; extraFuelMin?: number }
+  | { type: 'maintenance.check'; aircraftId: string; check: CheckType }
+  | { type: 'maintenance.repair'; aircraftId: string; defectId: string }
+  | { type: 'ops.decide'; issueId: string; option: IssueOptionKey }
+  | { type: 'ops.policy'; policy: Partial<OpsPolicy> };
 
 export type CommandResult = { ok: true; message: string; data?: Record<string, unknown> } | { ok: false; error: string };
 
@@ -337,14 +345,7 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     return { ok: true, message: `${ac.registration} transferred to ${cmd.base}.` };
   },
 
-  'fleet.cCheck': (state, c, cmd) => {
-    const ac = ownAircraft(state, c, cmd.aircraftId);
-    assert(ac.status === 'active' || ac.status === 'grounded', 'Aircraft is not available for a heavy check.');
-    const cost = cCheckCost(state, ac);
-    needCash(c, cost, 'the C-check');
-    startCCheck(state, c, ac);
-    return { ok: true, message: `${ac.registration} entered a C-check (${fmtHours(cCheckHours(state, c, ac))}).` };
-  },
+  'fleet.cCheck': (state, c, cmd) => manualCheck(state, c, ownAircraft(state, c, cmd.aircraftId), 'C'),
 
   'fleet.rename': (state, c, cmd) => {
     const ac = ownAircraft(state, c, cmd.aircraftId);
@@ -795,6 +796,63 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
     };
   },
 
+  'maintenance.check': (state, c, cmd) => manualCheck(state, c, ownAircraft(state, c, cmd.aircraftId), cmd.check),
+
+  'maintenance.repair': (state, c, cmd) => {
+    const ac = ownAircraft(state, c, cmd.aircraftId);
+    const d = (ac.defects ?? []).find((x) => x.id === cmd.defectId);
+    assert(d, 'Defect not found.');
+    assert(!d.pending, 'A decision on this defect is open in operations control.');
+    assert(!ac.inFlight, 'The aircraft is flying.');
+    assert(!ac.work, 'Hangar work is already in progress.');
+    assert(ac.status === 'active', `The aircraft is ${ac.status}.`);
+    assert(!aircraftCommitted(state, ac), 'Passengers are boarding.');
+    const plan = repairPlan(state, c, ac, d);
+    needCash(c, plan.cost, 'the repair');
+    const cancelled = cancelReleasedFlights(state, c, ac);
+    startRepair(state, c, ac, d, plan);
+    return { ok: true, message: `Repair of ${defectDef(d)?.name ?? d.code} started on ${ac.registration}: ready ${new Date(plan.doneAt).toISOString().slice(11, 16)} UTC, ${Math.round(plan.cost / 100).toLocaleString('en-US')} USD.${cancelled ? ` ${cancelled} released flight${cancelled === 1 ? '' : 's'} cancelled.` : ''}` };
+  },
+
+  'ops.decide': (state, c, cmd) => {
+    const issue = findIssue(c, cmd.issueId);
+    assert(issue, 'Decision not found.');
+    assert(!issue.resolved, 'This has already been decided.');
+    const o = issue.options.find((x) => x.key === cmd.option);
+    assert(o, 'That option is not available.');
+    resolveIssue(state, c, issue, cmd.option, 'player');
+    return { ok: true, message: `${o.label}: done.` };
+  },
+
+  'ops.policy': (state, c, cmd) => {
+    const p = { ...policyOf(c) };
+    const q = cmd.policy ?? {};
+    if (q.maxDelayMin !== undefined) {
+      assert(isInt(q.maxDelayMin, 30, 720), 'Maximum delay must be 30-720 minutes.');
+      p.maxDelayMin = q.maxDelayMin;
+    }
+    if (q.decisionWindowMin !== undefined) {
+      assert(isInt(q.decisionWindowMin, 2, 60), 'Decision window must be 2-60 minutes.');
+      p.decisionWindowMin = q.decisionWindowMin;
+    }
+    if (q.standbyPct !== undefined) {
+      assert(isInt(q.standbyPct, 0, 30), 'Standby must be 0-30%.');
+      p.standbyPct = q.standbyPct;
+    }
+    if (q.callMe !== undefined) {
+      assert(['never', 'major', 'always'].includes(q.callMe), 'Unknown setting.');
+      p.callMe = q.callMe;
+    }
+    for (const k of ['allowSwap', 'allowPositioning', 'deferDefects', 'commanderDiscretion'] as const) {
+      if (q[k] !== undefined) {
+        assert(typeof q[k] === 'boolean', 'Expected on or off.');
+        p[k] = q[k] as boolean;
+      }
+    }
+    c.opsPolicy = p;
+    return { ok: true, message: 'Operations policy updated.' };
+  },
+
   'dispatch.policy': (state, c, cmd) => {
     const d = { ...(c.dispatch ?? { costIndex: DISPATCH.defaultCostIndex, extraFuelMin: 0 }) };
     if (cmd.costIndex !== undefined) {
@@ -810,15 +868,22 @@ const handlers: { [K in Command['type']]: Handler<K> } = {
   },
 };
 
-export function startCCheck(state: WorldState, c: Company, ac: Aircraft): void {
-  const cost = cCheckCost(state, ac);
-  book(c, 'maintenance', -cost);
-  ac.status = 'maintenance';
-  ac.statusUntilTick = state.tick + cCheckHours(state, c, ac);
-  ac.hoursSinceC = 0;
-  ac.hoursSinceA = 0;
-  ac.lastCDay = dayOf(state.tick);
-  ac.condition = Math.max(ac.condition, Math.min(98, 97 - aircraftAge(state, ac) * 0.6));
+/** Start a check now at the aircraft's airport (own hangar slot, else a third-party MRO). */
+function manualCheck(state: WorldState, c: Company, ac: Aircraft, type: CheckType): CommandResult {
+  assert(type === 'A' || type === 'C', 'Unknown check.');
+  assert(!ac.inFlight, 'The aircraft is flying.');
+  assert(!ac.work, 'Hangar work is already in progress.');
+  assert(ac.status === 'active', `The aircraft is ${ac.status}.`);
+  assert(!aircraftCommitted(state, ac), 'Passengers are boarding.');
+  const airport = ac.loc ?? ac.base;
+  const site = siteAt(state, c, airport, type === 'A' ? CHECKS.aCheckEngineers : CHECKS.cCheckEngineers);
+  assert(site, `No free hangar slot of yours at ${airport} and no third-party MRO there (airports of size ${CHECKS.mroMinAirportSize} and up).`);
+  const cost = checkCost(state, ac, type, site.third);
+  needCash(c, cost, `the ${type}-check`);
+  const cancelled = cancelReleasedFlights(state, c, ac);
+  const hours = checkHours(state, c, ac, type, site.third);
+  startCheck(state, c, ac, type, site);
+  return { ok: true, message: `${ac.registration} entered an ${type}-check at ${airport}${site.third ? ' (third-party MRO)' : ''}: ${fmtHours(hours)}, ${Math.round(cost / 100).toLocaleString('en-US')} USD.${cancelled ? ` ${cancelled} released flight${cancelled === 1 ? '' : 's'} cancelled.` : ''}` };
 }
 
 /**

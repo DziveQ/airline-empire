@@ -70,6 +70,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   administration: 'Administration',
   carbon: 'Carbon',
   compensation: 'Passenger compensation',
+  crewTravel: 'Crew hotels and positioning',
   interest: 'Interest',
   depreciation: 'Depreciation',
   tax: 'Tax',
